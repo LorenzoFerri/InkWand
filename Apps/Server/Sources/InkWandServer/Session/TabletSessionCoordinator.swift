@@ -26,9 +26,13 @@ final class TabletSessionCoordinator: @unchecked Sendable {
     private var activeDeviceName: String?
     private var didReceiveHello = false
     private var activeTool: PencilTool?
+    /// `true` while the Krita plugin owns the pen/eraser state. The virtual stylus
+    /// then stays a pen, so the native eraser tip cannot flip the same switch again.
+    private var kritaOwnsTool = false
     private var inputCounters = InputCounters()
     private var sampleTiming = PenSampleTimingDiagnostics()
     private var sessionIsActive = false
+    private let kritaBridge: KritaPadBridge?
 
     init(
         device: PenInputDevice,
@@ -36,6 +40,7 @@ final class TabletSessionCoordinator: @unchecked Sendable {
         touchDevice: TouchInputDevice,
         inputMapper: DesktopInputMapper,
         authenticator: TabletSessionAuthenticator,
+        kritaBridge: KritaPadBridge? = nil,
         verbose: Bool
     ) {
         self.device = device
@@ -43,6 +48,7 @@ final class TabletSessionCoordinator: @unchecked Sendable {
         self.touchDevice = touchDevice
         self.inputMapper = inputMapper
         self.authenticator = authenticator
+        self.kritaBridge = kritaBridge
         self.verbose = verbose
     }
 
@@ -135,6 +141,7 @@ final class TabletSessionCoordinator: @unchecked Sendable {
         try? padDevice.release()
         try? touchDevice.release(timestamp: 0)
         activeTool = nil
+        kritaOwnsTool = false
         let sessionID = activeSessionID
         lock.unlock()
 
@@ -158,6 +165,7 @@ final class TabletSessionCoordinator: @unchecked Sendable {
         activeTransport = "none"
         activeDeviceName = nil
         activeTool = nil
+        kritaOwnsTool = false
         sessionIsActive = false
         lock.unlock()
 
@@ -194,7 +202,20 @@ final class TabletSessionCoordinator: @unchecked Sendable {
                 return
             }
             inputMapper.mapStylusIfNeeded()
-            let event = mapper.map(sample)
+            var event = mapper.map(sample)
+            // A sample carries the tool that was active when its stroke began, so a
+            // PEN/ERASE change mid-stroke only arrives as its own `.tool` message.
+            // The latest explicit selection wins for the rest of the stroke; trusting
+            // the stale per-sample tool would switch the virtual pen straight back.
+            if sample.phase != .began, let activeTool, event.tool != activeTool {
+                event.tool = activeTool
+            }
+            if kritaOwnsTool {
+                // The plugin switched Krita's eraser mode; the sample's tool only mirrors
+                // the iPad selection. Keep the virtual stylus a pen so the native eraser
+                // tip cannot toggle the same state a second time.
+                event.tool = .pen
+            }
             inputCounters.samples += 1
             if inputCounters.samples == 1 {
                 ServerLog.info("First pen sample received phase=\(sample.phase.rawValue) tool=\(event.tool.rawValue) x=\(event.x) y=\(event.y) p=\(event.pressure) transport=\(transport)")
@@ -220,8 +241,10 @@ final class TabletSessionCoordinator: @unchecked Sendable {
                     logInputEvent("ignored sample \(sample.phase.rawValue) without active pen transport=\(transport)")
                     return
                 }
-                try device.liftTouch(tool: sample.tool, timestamp: sample.timestamp)
-                activeTool = device.keepsToolInProximityAfterLift ? sample.tool : nil
+                try device.liftTouch(tool: event.tool, timestamp: sample.timestamp)
+                if !kritaOwnsTool {
+                    activeTool = device.keepsToolInProximityAfterLift ? event.tool : nil
+                }
 
                 if verbose {
                     ServerLog.info("sample \(sample.phase.rawValue) lift transport=\(transport)")
@@ -231,10 +254,12 @@ final class TabletSessionCoordinator: @unchecked Sendable {
 
             if sample.phase == .began {
                 try touchDevice.release(timestamp: sample.timestamp)
-                if let activeTool, activeTool != sample.tool {
-                    try device.switchTool(to: sample.tool, timestamp: sample.timestamp)
+                if !kritaOwnsTool {
+                    if let activeTool, activeTool != event.tool {
+                        try device.switchTool(to: event.tool, timestamp: sample.timestamp)
+                    }
+                    activeTool = event.tool
                 }
-                activeTool = sample.tool
             }
 
             try device.emitDownOrMove(event)
@@ -258,13 +283,23 @@ final class TabletSessionCoordinator: @unchecked Sendable {
                 return
             }
 
-            activeTool = tool
             try touchDevice.release(timestamp: 0)
-            try device.switchTool(to: tool, timestamp: 0)
+            let deliveredByPlugin = kritaBridge?.send(.tool(tool)) ?? false
+            if deliveredByPlugin {
+                // Krita sets its eraser mode; pin the virtual stylus to the pen tip so
+                // the two mechanisms never own the same switch.
+                try device.switchTool(to: .pen, timestamp: 0)
+            } else {
+                try device.switchTool(to: tool, timestamp: 0)
+            }
+            kritaOwnsTool = deliveredByPlugin
+            activeTool = tool
             inputCounters.tools += 1
 
+            logInputEvent("tool \(tool.rawValue) via \(deliveredByPlugin ? "krita-plugin" : "virtual-stylus") transport=\(activeTransport)")
+
             if verbose {
-                ServerLog.info("tool \(tool.rawValue) transport=\(activeTransport)")
+                ServerLog.info("tool \(tool.rawValue) via \(deliveredByPlugin ? "krita-plugin" : "virtual-stylus") transport=\(activeTransport)")
             }
 
         case let .pad(action):
@@ -276,12 +311,15 @@ final class TabletSessionCoordinator: @unchecked Sendable {
             }
 
             try prepareForPadAction(action)
-            try padDevice.emit(action)
+            let deliveredByPlugin = kritaBridge?.send(.pad(action)) ?? false
+            if !deliveredByPlugin {
+                try padDevice.emit(action)
+            }
             inputCounters.pads += 1
-            logInputEvent("pad \(action.rawValue) transport=\(activeTransport)")
+            logInputEvent("pad \(action.rawValue) via \(deliveredByPlugin ? "krita-plugin" : "virtual-keys") transport=\(activeTransport)")
 
             if verbose {
-                ServerLog.info("pad \(action.rawValue) transport=\(activeTransport)")
+                ServerLog.info("pad \(action.rawValue) via \(deliveredByPlugin ? "krita-plugin" : "virtual-keys") transport=\(activeTransport)")
             }
 
         case let .touchFrame(touches):

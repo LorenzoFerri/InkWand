@@ -100,7 +100,15 @@ final class InkWandServerRuntime: @unchecked Sendable {
                 self?.publishNotificationsForNewPairingRequests()
                 self?.notifyChanged()
             }
-            let bindingStore = try PadBindingStore(url: paths.bindingStoreURL)
+            let keyboardLayout = KeyboardLayout.detect()
+            ServerLog.info("Keyboard layout for pad bindings: \(keyboardLayout.rawValue)")
+            let bindingStore = try PadBindingStore(url: paths.bindingStoreURL, detectedLayout: keyboardLayout)
+            let kritaBridge = KritaPadBridge()
+            if let kritaBridge {
+                ServerLog.info("Krita pad plugin bridge: \(KritaPadBridge.host):\(kritaBridge.portNumber)")
+            } else {
+                ServerLog.info("Krita pad plugin bridge disabled (INKWAND_KRITA_BRIDGE=0)")
+            }
             let mapper = TabletMapper()
             let inputDevices = try Self.makeInputDevices(mapper: mapper, bindingStore: bindingStore, verbose: verbose)
             let sessionCoordinator = TabletSessionCoordinator(
@@ -109,6 +117,7 @@ final class InkWandServerRuntime: @unchecked Sendable {
                 touchDevice: inputDevices.touch,
                 inputMapper: inputDevices.mapper,
                 authenticator: sessionAuthenticator,
+                kritaBridge: kritaBridge,
                 verbose: verbose
             )
             sessionCoordinator.onSessionStatusChanged = { [weak self] in

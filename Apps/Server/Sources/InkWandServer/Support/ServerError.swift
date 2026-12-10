@@ -5,6 +5,7 @@ enum ServerError: Error, CustomStringConvertible {
     case commandFailed(String, Int32)
     case connectionClosed
     case invalidHost(String)
+    case messageTooLarge(limit: Int)
     case portInUse(UInt16)
     case posix(String, Int32)
     case unsupportedProtocolVersion(Int)
@@ -18,6 +19,8 @@ enum ServerError: Error, CustomStringConvertible {
             return "Connection closed by the iPad."
         case let .invalidHost(host):
             return "Invalid host: \(host)."
+        case let .messageTooLarge(limit):
+            return "Incoming message exceeded the \(limit)-byte limit without a newline; closing the connection."
         case let .portInUse(port):
             return "Port \(port) is already in use. Stop the process using that port, or run InkWandServer --port <other-port>."
         case let .posix(operation, code):

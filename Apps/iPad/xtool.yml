@@ -1,0 +1,5 @@
+version: 1
+bundleID: app.inkwand.InkWand
+product: InkWand
+infoPath: xtool-Info.plist
+iconPath: Assets/AppIcon.png

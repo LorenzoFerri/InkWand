@@ -285,32 +285,40 @@ public enum PairingManagerError: Error, Equatable {
     case invalidCode
     case wrongServer
     case tooManyAttempts
+    case tooManyPendingRequests
     case pendingRequestNotFound
     case rejected
 }
 
 public final class PairingManager: @unchecked Sendable {
-    private let lock = NSLock()
+    private let lock = NSCondition()
     private let store: TrustStore
     private let maxAttempts: Int
+    private let maxTotalAttempts: Int
+    private let maxPendingRequests: Int
     private var activeCode: ActivePairingCode?
     private var failedAttempts: [String: Int] = [:]
+    private var totalFailedAttempts = 0
     private var pendingRequests: [String: PendingPairingRequest] = [:]
     private var pendingRequestPayloads: [String: PairingRequest] = [:]
     private var pendingDecisions: [String: PairingResponse] = [:]
     private var pendingSecureSessions: [String: SecureSession] = [:]
 
-    public init(store: TrustStore, maxAttempts: Int = 5) {
+    public init(store: TrustStore, maxAttempts: Int = 5, maxTotalAttempts: Int = 10, maxPendingRequests: Int = 8) {
         self.store = store
         self.maxAttempts = maxAttempts
+        self.maxTotalAttempts = maxTotalAttempts
+        self.maxPendingRequests = maxPendingRequests
     }
 
     public func beginPairing(now: Date = Date(), lifetime: TimeInterval = 120) -> ActivePairingCode {
         lock.withLock {
             failedAttempts.removeAll()
+            totalFailedAttempts = 0
             let code = String(format: "%06d", Int.random(in: 0...999_999))
             let active = ActivePairingCode(code: code, expiresAt: now.addingTimeInterval(lifetime))
             activeCode = active
+            lock.broadcast()
             return active
         }
     }
@@ -319,10 +327,12 @@ public final class PairingManager: @unchecked Sendable {
         lock.withLock {
             activeCode = nil
             failedAttempts.removeAll()
+            totalFailedAttempts = 0
             pendingRequests.removeAll()
             pendingRequestPayloads.removeAll()
             pendingDecisions.removeAll()
             pendingSecureSessions.removeAll()
+            lock.broadcast()
         }
     }
 
@@ -350,13 +360,33 @@ public final class PairingManager: @unchecked Sendable {
             guard attempts < maxAttempts else {
                 throw PairingManagerError.tooManyAttempts
             }
+            guard totalFailedAttempts < maxTotalAttempts else {
+                // Per-client limits can be dodged by rotating clientID, so once the
+                // whole code has been guessed at too often it stops being usable.
+                self.activeCode = nil
+                failedAttempts.removeAll()
+                totalFailedAttempts = 0
+                lock.broadcast()
+                throw PairingManagerError.tooManyAttempts
+            }
             guard request.code == activeCode.code else {
                 failedAttempts[request.clientID] = attempts + 1
+                totalFailedAttempts += 1
+                let exhausted = totalFailedAttempts >= maxTotalAttempts
+                if exhausted {
+                    self.activeCode = nil
+                    failedAttempts.removeAll()
+                    totalFailedAttempts = 0
+                    lock.broadcast()
+                    throw PairingManagerError.tooManyAttempts
+                }
                 throw PairingManagerError.invalidCode
             }
 
             self.activeCode = nil
             failedAttempts.removeAll()
+            totalFailedAttempts = 0
+            lock.broadcast()
             try store.trustPeer(peerID: request.clientID, name: request.clientName, token: token, now: now)
             return PairingResponse(
                 accepted: true,
@@ -380,6 +410,10 @@ public final class PairingManager: @unchecked Sendable {
             if let existing = pendingRequests.values.first(where: { $0.clientID == request.clientID }) {
                 pendingRequestPayloads[existing.requestID] = request
                 return existing
+            }
+
+            guard pendingRequests.count < maxPendingRequests else {
+                throw PairingManagerError.tooManyPendingRequests
             }
 
             let pending = PendingPairingRequest(
@@ -425,6 +459,7 @@ public final class PairingManager: @unchecked Sendable {
                 error: nil
             )
             pendingDecisions[requestID] = response
+            lock.broadcast()
             return response
         }
     }
@@ -446,36 +481,26 @@ public final class PairingManager: @unchecked Sendable {
                 error: pending.expiresAt <= now ? "Pairing request expired" : reason
             )
             pendingDecisions[requestID] = response
+            lock.broadcast()
             return response
         }
     }
 
     public func waitForPendingDecision(requestID: String, now: @escaping () -> Date = Date.init) -> PairingResponse {
+        lock.lock()
+        defer { lock.unlock() }
+
         while true {
-            if let response = lock.withLock({ pendingDecisions.removeValue(forKey: requestID) }) {
+            if let response = pendingDecisions.removeValue(forKey: requestID) {
                 return response
             }
 
-            let expiredResponse = lock.withLock { () -> PairingResponse? in
-                guard let pending = pendingRequests[requestID], pending.expiresAt <= now() else {
-                    return nil
-                }
-                pendingRequests.removeValue(forKey: requestID)
-                let request = pendingRequestPayloads.removeValue(forKey: requestID)
-                return PairingResponse(
-                    accepted: false,
-                    serverID: store.localID,
-                    serverName: store.localName,
-                    clientID: request?.clientID ?? pending.clientID,
-                    trustToken: nil,
-                    error: "Pairing request expired"
-                )
-            }
+            let expiredResponse = expiredResponseLocked(requestID: requestID, now: now())
             if let expiredResponse {
                 return expiredResponse
             }
 
-            if lock.withLock({ pendingRequests[requestID] == nil }) {
+            guard let pending = pendingRequests[requestID] else {
                 return PairingResponse(
                     accepted: false,
                     serverID: store.localID,
@@ -486,8 +511,28 @@ public final class PairingManager: @unchecked Sendable {
                 )
             }
 
-            Thread.sleep(forTimeInterval: 0.1)
+            // Wake as soon as a decision lands (approve, reject, cancel, expiry sweep),
+            // and at the latest when the request itself expires. The condition releases
+            // the lock while waiting, so other threads are never blocked behind us.
+            let remaining = max(0, pending.expiresAt.timeIntervalSince(now()))
+            _ = lock.wait(until: Date().addingTimeInterval(remaining))
         }
+    }
+
+    private func expiredResponseLocked(requestID: String, now: Date) -> PairingResponse? {
+        guard let pending = pendingRequests[requestID], pending.expiresAt <= now else {
+            return nil
+        }
+        pendingRequests.removeValue(forKey: requestID)
+        let request = pendingRequestPayloads.removeValue(forKey: requestID)
+        return PairingResponse(
+            accepted: false,
+            serverID: store.localID,
+            serverName: store.localName,
+            clientID: request?.clientID ?? pending.clientID,
+            trustToken: nil,
+            error: "Pairing request expired"
+        )
     }
 
     public func authenticate(_ request: AuthRequest, now: Date = Date()) throws -> TrustedPeer {
@@ -586,6 +631,7 @@ public final class PairingManager: @unchecked Sendable {
             if let session = established?.session {
                 pendingSecureSessions[requestID] = session
             }
+            lock.broadcast()
             return (response, established?.session)
         }
     }
@@ -627,6 +673,17 @@ public final class PairingManager: @unchecked Sendable {
             pendingRequestPayloads.removeValue(forKey: $0)
             pendingSecureSessions.removeValue(forKey: $0)
         }
+        if !expiredIDs.isEmpty {
+            lock.broadcast()
+        }
+    }
+}
+
+private extension NSCondition {
+    func withLock<T>(_ body: () throws -> T) rethrows -> T {
+        lock()
+        defer { unlock() }
+        return try body()
     }
 }
 

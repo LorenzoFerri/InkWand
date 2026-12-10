@@ -12,6 +12,19 @@ DerivedData/
 xcuserdata/
 .vscode/
 .sourcekit-lsp/
+**/.bsp/
+
+# Xcode installer downloads
+Xcode_*.xip
+*.xip
+
+# Swift build output directories at the repo root
+/Release-linux-x86_64/
+/Release-*/
+/Debug-*/
+
+# Nested upstream clone (root only; not Apps/... paths)
+/InkWand/
 
 # xtool build/install output
 /xtool/
@@ -24,3 +37,7 @@ xcuserdata/
 .env.*
 .agents/
 .codex/
+
+# Python bytecode (Krita plugin)
+__pycache__/
+*.pyc

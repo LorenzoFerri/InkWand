@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- xtool merges this file over its generated defaults, so only list keys
+	     that need to differ from the defaults. Never use $(BUILD_SETTING)
+	     placeholders here: SwiftPM-driven xtool builds do not expand them. -->
+	<key>CFBundleDisplayName</key>
+	<string>InkWand</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_inkwand._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>InkWand searches for the InkWand server on your local network.</string>
+	<key>UIRequiresFullScreen</key>
+	<true/>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+	<key>UISupportedInterfaceOrientations~ipad</key>
+	<array>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
+	</array>
+</dict>
+</plist>

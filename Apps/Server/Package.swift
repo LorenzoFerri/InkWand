@@ -10,7 +10,6 @@ var dependencies: [Package.Dependency] = [
 var targetDependencies: [Target.Dependency] = [
     .product(name: "InkWandCore", package: "InkWandCore"),
     .product(name: "SwiftCrossUI", package: "swift-cross-ui", condition: .when(platforms: [.linux, .macOS])),
-    .product(name: "DefaultBackend", package: "swift-cross-ui", condition: .when(platforms: [.linux, .macOS])),
     .product(name: "GtkBackend", package: "swift-cross-ui", condition: .when(platforms: [.linux])),
     .product(name: "AppKitBackend", package: "swift-cross-ui", condition: .when(platforms: [.macOS])),
 ]

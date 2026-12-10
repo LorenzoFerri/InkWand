@@ -7,6 +7,10 @@ import Darwin
 import InkWandCore
 
 final class TabletClient: @unchecked Sendable {
+    /// Upper bound for a single newline-framed message sitting in the receive buffer.
+    /// Without it a peer that never sends `\n` grows the buffer until the process is killed.
+    static let maxPendingMessageBytes = 1 * 1024 * 1024
+
     private let host: String
     private let port: UInt16
     private let verbose: Bool
@@ -112,6 +116,13 @@ final class TabletClient: @unchecked Sendable {
                 } catch let error as DecodingError {
                     print("warning: malformed JSON message ignored: \(error)")
                 }
+            }
+
+            // Only reject input that is still unterminated after draining every
+            // complete frame, so a legitimate message of almost 1 MiB still parses.
+            if pending.count > Self.maxPendingMessageBytes {
+                close()
+                throw ServerError.messageTooLarge(limit: Self.maxPendingMessageBytes)
             }
         }
     }

@@ -78,8 +78,13 @@ final class UInputPenDevice {
     }
 
     func switchTool(to tool: PencilTool, timestamp: UInt64 = 0) throws {
-        guard activeTool != tool else {
-            try liftTouch(tool: tool, timestamp: timestamp)
+        if activeTool == tool {
+            // Same tool again (the iPad re-sends `.tool` after every hello, including
+            // canvas resizes). Never cut an in-progress stroke for that; only refresh
+            // the hover state so a reconnect still re-asserts the tool.
+            if !isTouching {
+                try liftTouch(tool: tool, timestamp: timestamp)
+            }
             return
         }
 
