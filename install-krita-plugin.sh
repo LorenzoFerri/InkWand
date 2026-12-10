@@ -1,0 +1,1 @@
+/home/kage/Schreibtisch/Projects/InkWand/Apps/KritaPlugin/install.sh
