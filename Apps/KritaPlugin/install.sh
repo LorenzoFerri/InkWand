@@ -5,7 +5,13 @@
 # `git pull` updates the plugin and only a Krita restart is needed.
 set -euo pipefail
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+script="${BASH_SOURCE[0]}"
+# The same installer is reachable through a symlink at the repository root, so
+# resolve the real file first; BSD `readlink` has no -f, hence the guard.
+if resolved="$(readlink -f "$script" 2>/dev/null)"; then
+    script="$resolved"
+fi
+here="$(cd "$(dirname "$script")" && pwd)"
 target="${XDG_DATA_HOME:-$HOME/.local/share}/krita/pykrita"
 
 mkdir -p "$target"

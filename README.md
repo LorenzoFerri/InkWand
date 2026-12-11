@@ -9,7 +9,7 @@ Use an iPad with Apple Pencil as a native Linux graphics tablet (and macOS deskt
 ## Features
 
 - **Apple Pencil input** with pressure and tilt (altitude/azimuth mapped to tablet tilt).
-- **Pen and eraser tools** (`PencilTool.pen` / `PencilTool.eraser`), exposed on Linux as virtual pen/eraser tool buttons.
+- **Pen and eraser tools** (`PencilTool.pen` / `PencilTool.eraser`): with the Krita plugin the PEN/ERASE buttons set Krita's eraser mode directly; without it they switch the virtual pen/eraser tool tip (`BTN_TOOL_RUBBER`).
 - **Touch input** forwarded as a separate virtual touch surface (multitouch frames).
 - **Pad actions** from the iPad control deck: undo, redo, brush smaller/larger, opacity lower/higher, and pan (hold/release).
 - **Krita plugin bridge**: pad actions are delivered to Krita as native Krita actions over loopback (`127.0.0.1:24819`), independent of keyboard layout and shortcuts; virtual key strokes remain the fallback (`Apps/KritaPlugin/`).
