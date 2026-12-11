@@ -23,7 +23,7 @@ the virtual stylus a pen while the plugin owns that state.
 ## Install
 
 ```bash
-./install.sh
+./install.sh               # or ./install-krita-plugin.sh from the repository root
 ```
 
 Then restart Krita, enable **InkWand** in *Settings → Configure Krita → Python
