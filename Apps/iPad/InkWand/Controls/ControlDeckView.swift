@@ -195,6 +195,7 @@ struct ControlDeckView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .inkWandGlass(cornerRadius: ControlDeckMetrics.innerRadius, interactive: true)
+            .contentShape(ControlDeckMetrics.buttonShape)
         }
         .buttonStyle(.plain)
         .frame(width: ControlDeckMetrics.optionsButtonWidth)

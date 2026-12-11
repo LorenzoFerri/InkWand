@@ -5,6 +5,9 @@ enum ControlDeckMetrics {
     static let outerRadius: CGFloat = 24
     static let innerRadius: CGFloat = 16
     static let optionsButtonWidth: CGFloat = 84
+    /// Tappable shape of one deck button. The glass is drawn as a background, so without
+    /// an explicit content shape SwiftUI only hit-tests the icon/text inside the frame.
+    static let buttonShape = RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
 }
 
 struct PadButton: View {
@@ -18,6 +21,7 @@ struct PadButton: View {
                 .foregroundStyle(.white.opacity(0.92))
                 .frame(minWidth: 44, maxWidth: .infinity, minHeight: 64, maxHeight: .infinity)
                 .inkWandGlass(cornerRadius: ControlDeckMetrics.innerRadius, interactive: true)
+                .contentShape(ControlDeckMetrics.buttonShape)
         }
         .buttonStyle(.plain)
     }
@@ -52,6 +56,7 @@ struct ToolPadButton: View {
                 tint: isActive ? .cyan.opacity(0.42) : nil,
                 interactive: true
             )
+            .contentShape(ControlDeckMetrics.buttonShape)
             .accessibilityLabel(label)
         }
     }
