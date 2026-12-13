@@ -78,4 +78,19 @@ private struct DisplayImageRenderView: UIViewRepresentable {
         uiView.image = image
         CATransaction.commit()
     }
+
+    /// Report the size SwiftUI proposed (the tablet rectangle), not the image's
+    /// intrinsic size. Without this the `UIImageView` sizes to the decoded frame
+    /// (e.g. 1600×900 pt), overflows the rectangle, and the rounded clip crops
+    /// the outer parts of the picture away centre-crop style.
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        uiView: UIImageView,
+        context: Context
+    ) -> CGSize {
+        CGSize(
+            width: proposal.width ?? uiView.bounds.width,
+            height: proposal.height ?? uiView.bounds.height
+        )
+    }
 }
