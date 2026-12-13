@@ -57,6 +57,48 @@ final class DisplayStreamingTests: XCTestCase {
         XCTAssertTrue(command.contains("image2pipe"))
     }
 
+    func testGdigrabCommandCarriesOffsetAndScale() {
+        let capture = ScaledCapture(region: DisplayRegion(x: 10, y: 20, width: 1920, height: 1080), width: 1600, height: 900)
+        let command = DisplayCapture.gdigrabCommand(capture: capture, qualityPercent: 50)
+        XCTAssertTrue(command.contains("gdigrab"))
+        XCTAssertTrue(command.contains("1920x1080"))
+        XCTAssertTrue(command.contains("-offset_x"))
+        XCTAssertTrue(command.contains("10"))
+        XCTAssertTrue(command.contains("scale=1600:900"))
+        XCTAssertTrue(command.contains("image2pipe"))
+
+        let native = ScaledCapture(region: DisplayRegion(x: 0, y: 0, width: 1920, height: 1080), width: 1920, height: 1080)
+        XCTAssertFalse(DisplayCapture.gdigrabCommand(capture: native, qualityPercent: 50).contains("-vf"))
+    }
+
+    func testScreencaptureCommandCarriesRegion() {
+        let capture = ScaledCapture(region: DisplayRegion(x: 5, y: 6, width: 800, height: 600), width: 400, height: 300)
+        let command = DisplayCapture.screencaptureCommand(capture: capture, outputPath: "/tmp/frame.jpg")
+        XCTAssertEqual(command, ["screencapture", "-x", "-t", "jpg", "-R", "5,6,800,600", "/tmp/frame.jpg"])
+    }
+
+    func testAvfoundationCommandCropsToRegion() {
+        let capture = ScaledCapture(region: DisplayRegion(x: 0, y: 0, width: 1920, height: 1080), width: 1600, height: 900)
+        let command = DisplayCapture.avfoundationCommand(capture: capture, qualityPercent: 50)
+        XCTAssertTrue(command.contains("avfoundation"))
+        XCTAssertTrue(command.contains("crop=1920:1080:0:0,scale=1600:900"))
+        XCTAssertTrue(command.contains("image2pipe"))
+    }
+
+    func testTranscodeCommandScalesStillToJpeg() {
+        let command = DisplayCapture.ffmpegTranscodeCommand(inputPath: "/tmp/still.jpg", width: 800, height: 450, qualityPercent: 50)
+        XCTAssertTrue(command.contains("/tmp/still.jpg"))
+        XCTAssertTrue(command.contains("scale=800:450"))
+        XCTAssertTrue(command.contains("image2pipe"))
+    }
+
+    #if os(Linux)
+    func testRegionResolverFallsBackWithoutHyprctl() {
+        let region = DisplayRegionResolver.resolve(environment: ["PATH": ""])
+        XCTAssertEqual(region, DisplayRegion(x: 0, y: 0, width: 1920, height: 1080))
+    }
+    #endif
+
     func testCanvasGeometryDecoding() throws {
         let json = #"{"x":10,"y":20,"width":1280,"height":720}"#
         let decoded = try JSONDecoder().decode(KritaCanvasGeometry.self, from: Data(json.utf8))

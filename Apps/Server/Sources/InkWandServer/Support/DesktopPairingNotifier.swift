@@ -44,6 +44,28 @@ final class DesktopPairingNotifier: @unchecked Sendable {
                 ServerLog.info("Desktop pairing notification unavailable: \(error)")
             }
         }
+        #elseif os(macOS)
+        // macOS notifications cannot carry approve/reject actions from a CLI
+        // helper, so this is a heads-up only — the server UI decides.
+        DispatchQueue.global(qos: .utility).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            let name = request.clientName
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"")
+            process.arguments = [
+                "-e",
+                "display notification \"\(name) wants to connect to this computer.\" with title \"InkWand iPad request\"",
+            ]
+            process.standardOutput = Pipe()
+            process.standardError = Pipe()
+            do {
+                try process.run()
+                process.waitUntilExit()
+            } catch {
+                ServerLog.info("Desktop pairing notification unavailable: \(error)")
+            }
+        }
         #else
         ServerLog.info("\(request.clientName) wants to connect. Open InkWand Server to accept or reject the request.")
         #endif

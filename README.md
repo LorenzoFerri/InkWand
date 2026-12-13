@@ -72,7 +72,7 @@ sudo modprobe uinput
 - Input is emulated with `SendInput` mouse events: the pen moves the cursor and presses the left mouse button. Pressure, tilt and the native eraser tip are not exposed â€” PEN/ERASE still work through the Krita plugin (see [Using with Krita](#using-with-krita)).
 - For USB mode: `iproxy.exe` (libimobiledevice) on `PATH`.
 - Discovery uses the UDP responder only; the server does not register a Bonjour/mDNS service on Windows. Make sure UDP port `24817` reaches the server.
-- Graphics display (Grafikscreen) capture is **not implemented on Windows yet**; the first capture path is Linux/Wayland (Hyprland + `grim`).
+- Graphics display (Grafikscreen) capture uses `ffmpeg`'s `gdigrab` device (PowerShell/GDI fallback when `ffmpeg` is missing). The mirrored region is the primary display, asked from Windows itself.
 
 ## Build
 
@@ -276,7 +276,9 @@ Captures run in a pool because one `grim` call waits for a compositor frame (16â
 ### What the computer needs
 
 - **Linux/Wayland + Hyprland** with `grim` installed (capture path used now). `hyprctl` is used to locate the Krita window.
-- **Linux/X11** with `ffmpeg` (planned capture path; not implemented yet).
+- **Linux/X11** with `ffmpeg` (`x11grab`) when `grim` is missing.
+- **macOS** with the built-in `screencapture` tool (Screen Recording permission required; `ffmpeg` used to downscale, AVFoundation capture as fallback). The mirrored region is the main display.
+- **Windows** with `ffmpeg` (`gdigrab`; a PowerShell/GDI screenshot is the fallback when `ffmpeg` is missing). The mirrored region is the primary display.
 - The **InkWand Krita plugin** installed and enabled in Krita, so the server can ask Krita for the canvas geometry over the local bridge (`127.0.0.1:24819`). See [Using with Krita](#using-with-krita).
 - The normal InkWand server/iPad pairing and connection (Wi-Fi or USB).
 
@@ -295,7 +297,8 @@ It reports the detected Krita window region, checks `grim`/`ffmpeg`, captures on
 
 ### Limitations
 
-- **Linux-first:** the implemented capture path is Hyprland/Wayland via `grim`. X11/ffmpeg and Windows capture are not implemented yet.
+- **Capture paths per platform:** Linux/Wayland via `grim` (+ `x11grab` fallback), macOS via `screencapture` (+ AVFoundation fallback), Windows via `gdigrab` (+ PowerShell/GDI fallback). On macOS/Windows the mirrored region is the primary display; only Linux/Hyprland mirrors the monitor that shows the Krita window.
+- **Windows pen limits:** input is injected as `SendInput` mouse events, so pressure, tilt and the native eraser tip are not exposed to Windows apps (PEN/ERASE still work through the Krita plugin). macOS posts real tablet events with pressure, tilt and eraser.
 - **MJPEG transport:** frames are independent JPEG images sent over the existing encrypted JSON-line session (no separate media socket).
 - **No hardware video decode/encode:** latency depends on capture, JPEG size, USB/Wi-Fi throughput, and iPad draw time. Prefer USB for lower jitter.
 - **Protocol v3:** display control/frame/status messages require protocol version 3. Older clients that do not send a mode default to Grafiktablet.

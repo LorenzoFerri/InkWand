@@ -32,6 +32,103 @@ enum DisplayCapture {
         return command
     }
 
+    /// Windows screen capture via ffmpeg's `gdigrab` input device: grabs the
+    /// region at an offset from the primary display's top-left corner and
+    /// scales it in the same pass.
+    static func gdigrabCommand(capture: ScaledCapture, qualityPercent: Int) -> [String] {
+        let q = min(31, max(2, 31 - (qualityPercent * 29 / 100))) // ffmpeg mjpeg qscale 2(best)-31(worst)
+        var command = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-f", "gdigrab",
+            "-framerate", "60",
+            "-video_size", "\(capture.region.width)x\(capture.region.height)",
+            "-offset_x", "\(capture.region.x)",
+            "-offset_y", "\(capture.region.y)",
+            "-i", "desktop",
+            "-frames:v", "1",
+        ]
+        if capture.width != capture.region.width || capture.height != capture.region.height {
+            command += ["-vf", "scale=\(capture.width):\(capture.height)"]
+        }
+        command += [
+            "-c:v", "mjpeg",
+            "-q:v", String(q),
+            "-f", "image2pipe",
+            "-",
+        ]
+        return command
+    }
+
+    /// macOS screen capture via ffmpeg's AVFoundation input (device index 1 is
+    /// the first screen-capture device; index 0 is the camera on most Macs).
+    /// Used only when the native `screencapture` tool is unavailable. The
+    /// captured screen is cropped to the region, then scaled.
+    static func avfoundationCommand(capture: ScaledCapture, qualityPercent: Int) -> [String] {
+        let q = min(31, max(2, 31 - (qualityPercent * 29 / 100))) // ffmpeg mjpeg qscale 2(best)-31(worst)
+        var filters = "crop=\(capture.region.width):\(capture.region.height):\(capture.region.x):\(capture.region.y)"
+        if capture.width != capture.region.width || capture.height != capture.region.height {
+            filters += ",scale=\(capture.width):\(capture.height)"
+        }
+        return [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-f", "avfoundation",
+            "-framerate", "60",
+            "-i", "1:none",
+            "-frames:v", "1",
+            "-vf", filters,
+            "-c:v", "mjpeg",
+            "-q:v", String(q),
+            "-f", "image2pipe",
+            "-",
+        ]
+    }
+
+    /// macOS native capture: `screencapture` ships with every macOS, honours
+    /// the Screen Recording permission, and writes a JPEG of exactly the
+    /// region (`-R x,y,width,height`). It has no quality or scaling option, so
+    /// a scaled/quality-tuned frame goes through `ffmpegTranscodeCommand`.
+    static func screencaptureCommand(capture: ScaledCapture, outputPath: String) -> [String] {
+        [
+            "screencapture", "-x", "-t", "jpg",
+            "-R", "\(capture.region.x),\(capture.region.y),\(capture.region.width),\(capture.region.height)",
+            outputPath,
+        ]
+    }
+
+    /// Windows fallback capture when ffmpeg is missing: a one-shot PowerShell
+    /// script copies the region into a PNG file via GDI. Slower than gdigrab,
+    /// but needs nothing beyond Windows itself.
+    static func powerShellScreenshotCommand(capture: ScaledCapture, outputPath: String) -> [String] {
+        let ns = "System.Drawing"
+        let script = [
+            "Add-Type -AssemblyName System.Windows.Forms",
+            "Add-Type -AssemblyName \(ns)",
+            "$b = New-Object \(ns).Bitmap(\(capture.region.width), \(capture.region.height))",
+            "$g = [\(ns).Graphics]::FromImage($b)",
+            "$g.CopyFromScreen(\(capture.region.x), \(capture.region.y), 0, 0, $b.Size)",
+            "$b.Save('\(outputPath)', [\(ns).Imaging.ImageFormat]::Png)",
+            "$g.Dispose()",
+            "$b.Dispose()",
+        ].joined(separator: "; ")
+        return ["powershell", "-NoProfile", "-NonInteractive", "-Command", script]
+    }
+
+    /// Downscales and re-encodes a captured still (screencapture/PowerShell
+    /// output file) to a JPEG on stdout at the profile's quality.
+    static func ffmpegTranscodeCommand(inputPath: String, width: Int, height: Int, qualityPercent: Int) -> [String] {
+        let q = min(31, max(2, 31 - (qualityPercent * 29 / 100))) // ffmpeg mjpeg qscale 2(best)-31(worst)
+        return [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-i", inputPath,
+            "-frames:v", "1",
+            "-vf", "scale=\(width):\(height)",
+            "-c:v", "mjpeg",
+            "-q:v", String(q),
+            "-f", "image2pipe",
+            "-",
+        ]
+    }
+
     static func ffmpegCommand(capture: ScaledCapture, qualityPercent: Int) -> [String] {
         let q = min(31, max(2, 31 - (qualityPercent * 29 / 100))) // ffmpeg mjpeg qscale 2(best)-31(worst)
         return [
@@ -48,11 +145,16 @@ enum DisplayCapture {
         ]
     }
 
-    /// Captures one JPEG frame of the region.
+    /// Captures one JPEG frame of the region, per platform:
     ///
-    /// grim is the only backend that works on Wayland (it uses the compositor's
-    /// screencopy protocol). ffmpeg's x11grab sees an empty XWayland root and
-    /// yields black frames, so it is used only when grim is missing.
+    /// - Linux/Wayland: `grim` (the compositor's screencopy protocol). ffmpeg's
+    ///   x11grab sees an empty XWayland root and yields black frames, so it is
+    ///   used only when grim is missing (X11 sessions).
+    /// - macOS: the native `screencapture` tool (always present, Screen
+    ///   Recording permission applies), transcoded by ffmpeg when a scaled
+    ///   frame is wanted; ffmpeg's AVFoundation screen device as fallback.
+    /// - Windows: ffmpeg's `gdigrab` device; a PowerShell/GDI one-shot as
+    ///   fallback when ffmpeg is not installed.
     static func capture(
         capture: ScaledCapture,
         quality: Double,
@@ -60,6 +162,36 @@ enum DisplayCapture {
         timeout: TimeInterval = defaultTimeout
     ) throws -> CapturedFrame {
         let qualityPercent = Int((min(1.0, max(0.0, quality)) * 100).rounded())
+        #if os(macOS)
+        if let screencapture = executablePath("screencapture", environment: environment)
+            ?? wellKnownExecutable("/usr/sbin/screencapture") {
+            let temp = temporaryCapturePath(fileExtension: "jpg")
+            let command = screencaptureCommand(capture: capture, outputPath: temp.path)
+            return try captureToFile(
+                scaled: capture, command: command, executable: screencapture,
+                tempPath: temp, qualityPercent: qualityPercent,
+                environment: environment, timeout: timeout
+            )
+        }
+        if let ffmpeg = executablePath("ffmpeg", environment: environment) {
+            let command = avfoundationCommand(capture: capture, qualityPercent: qualityPercent)
+            return try runCapture(scaled: capture, command: command, executable: ffmpeg, timeout: timeout)
+        }
+        #elseif os(Windows)
+        if let ffmpeg = executablePath("ffmpeg", environment: environment) {
+            let command = gdigrabCommand(capture: capture, qualityPercent: qualityPercent)
+            return try runCapture(scaled: capture, command: command, executable: ffmpeg, timeout: timeout)
+        }
+        if let powershell = executablePath("powershell", environment: environment) {
+            let temp = temporaryCapturePath(fileExtension: "png")
+            let command = powerShellScreenshotCommand(capture: capture, outputPath: temp.path)
+            return try captureToFile(
+                scaled: capture, command: command, executable: powershell,
+                tempPath: temp, qualityPercent: qualityPercent,
+                environment: environment, timeout: timeout
+            )
+        }
+        #else
         if let grim = executablePath("grim", environment: environment) {
             let command = grimCommand(capture: capture, qualityPercent: qualityPercent)
             return try runCapture(scaled: capture, command: command, executable: grim, timeout: timeout)
@@ -68,7 +200,52 @@ enum DisplayCapture {
             let command = ffmpegCommand(capture: capture, qualityPercent: qualityPercent)
             return try runCapture(scaled: capture, command: command, executable: ffmpeg, timeout: timeout)
         }
+        #endif
         throw DisplayStreamerError.noCaptureBackend
+    }
+
+    private static func temporaryCapturePath(fileExtension: String) -> URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent("inkwand-capture-\(UUID().uuidString)")
+            .appendingPathExtension(fileExtension)
+    }
+
+    private static func wellKnownExecutable(_ path: String) -> String? {
+        FileManager.default.isExecutableFile(atPath: path) ? path : nil
+    }
+
+    /// Runs a tool that writes the frame to a file instead of stdout
+    /// (screencapture, PowerShell screenshot), then transcodes it with ffmpeg
+    /// when the profile wants a scaled frame. Without ffmpeg the native-size
+    /// still goes out as-is (dimensions stay honest) — the iPad stretches any
+    /// decoded image into the tablet rectangle either way.
+    private static func captureToFile(
+        scaled capture: ScaledCapture,
+        command: [String],
+        executable: String,
+        tempPath: URL,
+        qualityPercent: Int,
+        environment: [String: String],
+        timeout: TimeInterval
+    ) throws -> CapturedFrame {
+        defer { try? FileManager.default.removeItem(at: tempPath) }
+        _ = try run(executable: executable, arguments: Array(command.dropFirst()), timeout: timeout)
+        guard let data = try? Data(contentsOf: tempPath), !data.isEmpty else {
+            throw DisplayStreamerError.emptyCapture
+        }
+        let needsScale = capture.width != capture.region.width || capture.height != capture.region.height
+        if needsScale, let ffmpeg = executablePath("ffmpeg", environment: environment) {
+            let transcode = ffmpegTranscodeCommand(
+                inputPath: tempPath.path, width: capture.width, height: capture.height,
+                qualityPercent: qualityPercent
+            )
+            if let scaled = try? runCapture(
+                scaled: capture, command: transcode, executable: ffmpeg, timeout: timeout
+            ), !scaled.jpeg.isEmpty {
+                return scaled
+            }
+        }
+        return CapturedFrame(jpeg: data, width: capture.region.width, height: capture.region.height)
     }
 
     private static func runCapture(
@@ -246,7 +423,7 @@ enum DisplayStreamerError: Error, CustomStringConvertible {
     var description: String {
         switch self {
         case .noCaptureBackend:
-            return "kein Capture-Backend (grim/ffmpeg fehlt)"
+            return "kein Capture-Backend (grim/ffmpeg/screencapture fehlt)"
         case .emptyCapture:
             return "Capture lieferte keine Daten"
         case let .captureFailed(command, detail):
