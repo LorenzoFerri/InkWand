@@ -1,6 +1,7 @@
 import Combine
 import Darwin
 import Foundation
+import ImageIO
 import InkWandCore
 import Network
 import UIKit
@@ -48,10 +49,9 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     @Published private(set) var lastTiltDegrees: Double = 0
     @Published private(set) var discoveredServers: [ServerAdvertisement] = []
     @Published private(set) var trustedServers: [TrustedPeer] = []
-    @Published private(set) var displayImage: UIImage?
-    @Published private(set) var displayStatus: DisplayStatus?
-    @Published private(set) var displayFrameCount: UInt64 = 0
-    @Published private(set) var displayFPS: Double = 0
+    /// Frames land here, not on the connection: a 60 fps image must not invalidate
+    /// the whole scene.
+    let displayFeed = DisplayFeed()
     @Published var selectedServerID: String? {
         didSet {
             UserDefaults.standard.set(selectedServerID, forKey: Self.selectedServerDefaultsKey)
@@ -74,6 +74,8 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     }
 
     private static let modeDefaultsKey = "InkWand.ConnectionMode"
+    /// How long Auto mode gives USB before Wi-Fi auto-connects are released.
+    private static let usbPreferenceGraceSeconds: TimeInterval = 3
     private static let selectedServerDefaultsKey = "InkWand.SelectedServerID"
     private static let deviceModeDefaultsKey = "inkwand.deviceMode"
 
@@ -91,6 +93,11 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     private var didPublishConnected = false
     private var pendingWiFiEndpoint: NWEndpoint?
     private var pendingWiFiServer: ServerAdvertisement?
+    /// Auto mode only: while `Date()` is before this deadline, Wi-Fi auto-connects
+    /// wait so a present USB tunnel connects first (USB is server-initiated, so
+    /// "test USB first" means holding Wi-Fi back for the grace window).
+    private var usbPreferenceDeadline: Date?
+    private var usbPreferenceWorkItem: DispatchWorkItem?
     private var activeServer: ServerAdvertisement?
     private var pendingAuthHandshake: SecureHandshake?
     private var pendingPairingHandshake: SecureHandshake?
@@ -110,6 +117,7 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     private var displayFrameCountInternal: UInt64 = 0
     private var displayFPSWindowStart = Date()
     private var displayFPSWindowFrames = 0
+    private var displayFPSInternal: Double = 0
 
     init(port: UInt16 = 24817) {
         self.port = port
@@ -332,6 +340,9 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             self.isPreflightComplete = false
             self.isWiFiConnecting = false
             self.pendingWiFiEndpoint = nil
+            self.usbPreferenceWorkItem?.cancel()
+            self.usbPreferenceWorkItem = nil
+            self.usbPreferenceDeadline = nil
             self.pendingWiFiServer = nil
             self.activeServer = nil
             self.receiveBuffer.removeAll()
@@ -342,6 +353,10 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             self.stopUDPDiscovery()
 
             self.publishState(self.mode == .wifi ? .searching : .waiting, transport: "None", detail: "")
+
+            if self.mode == .auto {
+                self.armUSBPreference()
+            }
 
             if self.mode == .auto || self.mode == .usb {
                 self.startUSBListener()
@@ -430,6 +445,11 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
                     pairingAvailable: match.1.pairingAvailable
                 )
             } ?? match.1
+            if self.holdsWiFiForUSBPreference {
+                self.pendingWiFiEndpoint = match.0.endpoint
+                self.pendingWiFiServer = selectedAdvertisement
+                return
+            }
             self.connectWiFi(to: match.0.endpoint, server: selectedAdvertisement)
         }
 
@@ -509,6 +529,9 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             return
         }
 
+        usbPreferenceWorkItem?.cancel()
+        usbPreferenceWorkItem = nil
+        usbPreferenceDeadline = nil
         publishState(.connecting, transport: ActiveTransport.usb.rawValue, detail: "")
         accept(newConnection, transport: .usb)
     }
@@ -534,6 +557,31 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             port: port,
             pairingAvailable: false
         )
+    }
+
+    /// Whether Wi-Fi auto-connects must still wait for USB. Auto mode only.
+    private var holdsWiFiForUSBPreference: Bool {
+        guard mode == .auto, let usbPreferenceDeadline else { return false }
+        return Date() < usbPreferenceDeadline
+    }
+
+    /// Gives USB the first chance in Auto mode: opens the grace window and
+    /// schedules one deferred Wi-Fi attempt at its end. Discovery during the
+    /// window only stores the pending endpoint; if the USB tunnel connects
+    /// inside the window it wins and the deferred attempt finds the connection
+    /// taken. Without a cable, Wi-Fi proceeds once the window closes.
+    private func armUSBPreference() {
+        usbPreferenceDeadline = Date().addingTimeInterval(Self.usbPreferenceGraceSeconds)
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.usbPreferenceWorkItem = nil
+            self.usbPreferenceDeadline = nil
+            guard self.connection == nil, !self.isWiFiConnecting,
+                  let endpoint = self.pendingWiFiEndpoint else { return }
+            self.connectWiFi(to: endpoint, server: self.pendingWiFiServer)
+        }
+        usbPreferenceWorkItem = item
+        queue.asyncAfter(deadline: .now() + Self.usbPreferenceGraceSeconds, execute: item)
     }
 
     private func connectWiFi(to endpoint: NWEndpoint, server: ServerAdvertisement? = nil) {
@@ -815,6 +863,11 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             return
         }
 
+        if holdsWiFiForUSBPreference, let endpointPort = NWEndpoint.Port(rawValue: discoveredPort) {
+            pendingWiFiEndpoint = .hostPort(host: NWEndpoint.Host(host), port: endpointPort)
+            pendingWiFiServer = discoveredServer
+            return
+        }
         connectWiFi(host: host, port: discoveredPort, server: discoveredServer)
     }
 
@@ -972,7 +1025,7 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
 
         case let .displayStatus(status):
             DispatchQueue.main.async {
-                self.displayStatus = status
+                self.displayFeed.apply(status: status)
             }
 
         default:
@@ -1003,7 +1056,15 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
         )
         sendMessage(.tool(currentTool))
         if deviceMode == .graphicsDisplay {
-            sendMessage(.displayControl(DisplayControl(action: .start)))
+            // Ask for the best the link can carry; the server clamps this to its
+            // per-transport profile (USB runs 1920x1440 @ 60, Wi-Fi 1600x1200 @ 30).
+            sendMessage(.displayControl(DisplayControl(
+                action: .start,
+                maxWidth: 1920,
+                maxHeight: 1440,
+                framesPerSecond: 60,
+                quality: 0.6
+            )))
         } else {
             // Best-effort stop in case a previous session left streaming active.
             sendMessage(.displayControl(.stopControl))
@@ -1082,12 +1143,10 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             self.displayFrameCountInternal = 0
             self.displayFPSWindowStart = Date()
             self.displayFPSWindowFrames = 0
+            self.displayFPSInternal = 0
         }
         DispatchQueue.main.async {
-            self.displayImage = nil
-            self.displayStatus = nil
-            self.displayFrameCount = 0
-            self.displayFPS = 0
+            self.displayFeed.clear()
         }
     }
 
@@ -1110,37 +1169,42 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             }
             pendingDisplayFrame = nil
             let jpeg = frame.jpeg
-            let sequence = frame.sequence
             displayDecodeQueue.async { [weak self] in
                 guard let self else { return }
-                let image = UIImage(data: jpeg)
+                // Decode here, eagerly: `UIImage(data:)` defers the actual JPEG work
+                // to the first draw, which put it on the main thread mid-frame.
+                let image = Self.decodeDisplayFrame(jpeg)
                 self.queue.async { [self] in
                     if let image {
                         displayFrameCountInternal &+= 1
                         displayFPSWindowFrames += 1
                         let now = Date()
                         let elapsed = now.timeIntervalSince(displayFPSWindowStart)
-                        var fps = displayFPS
+                        var fps = displayFPSInternal
                         if elapsed >= 1.0 {
                             fps = Double(displayFPSWindowFrames) / elapsed
+                            displayFPSInternal = fps
                             displayFPSWindowStart = now
                             displayFPSWindowFrames = 0
                         }
                         let count = displayFrameCountInternal
                         DispatchQueue.main.async { [weak self] in
-                            guard let self else { return }
-                            self.displayImage = image
-                            self.displayFrameCount = count
-                            if elapsed >= 1.0 {
-                                self.displayFPS = fps
-                            }
+                            self?.displayFeed.present(image: image, frameCount: count, framesPerSecond: fps)
                         }
                     }
                     // Drop frame if decode failed; keep going.
-                    _ = sequence
                     decodeNextDisplayFrame()
                 }
             }
         }
+    }
+
+    private static func decodeDisplayFrame(_ data: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return UIImage(cgImage: image)
     }
 }

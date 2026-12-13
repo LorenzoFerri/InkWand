@@ -1,4 +1,5 @@
 import Foundation
+import Dispatch
 #if os(Linux)
 import Glibc
 #elseif os(Windows)
@@ -184,13 +185,98 @@ final class TabletClient: @unchecked Sendable {
     }
 
     func sendMessage(_ message: InkMessage, encrypted: Bool) throws {
+        try writeRaw(try encoded(message, encrypted: encrypted))
+    }
+
+    private func encoded(_ message: InkMessage, encrypted: Bool) throws -> Data {
         let outgoing: InkMessage
         if encrypted, let secureSession, message.shouldEncryptOnWire {
             outgoing = try .encrypted(secureSession.encrypt(message))
         } else {
             outgoing = message
         }
-        let data = try JSONLineCodec.encode(outgoing)
+        return try JSONLineCodec.encode(outgoing)
+    }
+
+    // MARK: - Droppable display frames
+
+    private let displayFrameLock = NSLock()
+    private var pendingDisplayFrame: Data?
+    private var displayFrameWriterActive = false
+    private var displayFramesDropped: UInt64 = 0
+    private var displayFramesWritten: UInt64 = 0
+
+    /// Queues a video frame and returns immediately.
+    ///
+    /// Video is the only droppable traffic on this connection: only the newest frame
+    /// matters. A dedicated writer drains one frame at a time, so a slow socket
+    /// discards the older frame instead of making stylus input wait behind a backlog
+    /// of video data.
+    func enqueueDisplayFrame(_ message: InkMessage) {
+        let data: Data
+        do {
+            data = try encoded(message, encrypted: true)
+        } catch {
+            return
+        }
+        displayFrameLock.lock()
+        if pendingDisplayFrame != nil {
+            displayFramesDropped &+= 1
+        }
+        pendingDisplayFrame = data
+        let shouldStartWriter = !displayFrameWriterActive
+        if shouldStartWriter {
+            displayFrameWriterActive = true
+        }
+        displayFrameLock.unlock()
+        guard shouldStartWriter else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            self?.drainDisplayFrames()
+        }
+    }
+
+    var droppedDisplayFrameCount: UInt64 {
+        displayFrameLock.lock()
+        defer { displayFrameLock.unlock() }
+        return displayFramesDropped
+    }
+
+    /// Frames the writer actually got onto the wire. This, not the pacer's emit
+    /// count, is the rate the iPad sees — over the USB tunnel it can be a quarter
+    /// of the emit rate while the pacer happily reports 60.
+    var writtenDisplayFrameCount: UInt64 {
+        displayFrameLock.lock()
+        defer { displayFrameLock.unlock() }
+        return displayFramesWritten
+    }
+
+    private func drainDisplayFrames() {
+        while true {
+            displayFrameLock.lock()
+            guard let data = pendingDisplayFrame else {
+                displayFrameWriterActive = false
+                displayFrameLock.unlock()
+                return
+            }
+            pendingDisplayFrame = nil
+            displayFrameLock.unlock()
+            do {
+                try writeRaw(data)
+                displayFrameLock.lock()
+                displayFramesWritten &+= 1
+                displayFrameLock.unlock()
+            } catch {
+                // The socket is gone; the session teardown handles the rest.
+                displayFrameLock.lock()
+                pendingDisplayFrame = nil
+                displayFrameWriterActive = false
+                displayFrameLock.unlock()
+                return
+            }
+        }
+    }
+
+    private func writeRaw(_ data: Data) throws {
         sendLock.lock()
         defer { sendLock.unlock() }
         try data.withUnsafeBytes { buffer in
@@ -219,6 +305,9 @@ final class TabletClient: @unchecked Sendable {
     }
 
     func close() {
+        displayFrameLock.lock()
+        pendingDisplayFrame = nil
+        displayFrameLock.unlock()
         guard fd != Self.invalidSocket else { return }
         #if os(Windows)
         _ = WinSDK.closesocket(fd)

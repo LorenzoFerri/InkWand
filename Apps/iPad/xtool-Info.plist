@@ -6,13 +6,20 @@
 	     that need to differ from the defaults. Never use $(BUILD_SETTING)
 	     placeholders here: SwiftPM-driven xtool builds do not expand them. -->
 	<key>CFBundleDisplayName</key>
-	<string>InkWand</string>
+	<string>VectoSlate</string>
+	<key>CFBundleName</key>
+	<string>VectoSlate</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>de</string>
+	</array>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_inkwand._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>InkWand searches for the InkWand server on your local network.</string>
+	<string>VectoSlate searches for the InkWand server on your local network.</string>
 	<key>UIRequiresFullScreen</key>
 	<true/>
 	<key>UIRequiredDeviceCapabilities</key>

@@ -123,7 +123,7 @@ struct ControlDeckView: View {
     private func brushSettingControls(encoderWidth: CGFloat, encoderRowHeight: CGFloat) -> some View {
         VStack(spacing: 6) {
             relativeInputRow(
-                title: "Brush size",
+                title: L("Brush size"),
                 width: encoderWidth,
                 height: encoderRowHeight,
                 decrementAction: .brushSmaller,
@@ -131,7 +131,7 @@ struct ControlDeckView: View {
             )
 
             relativeInputRow(
-                title: "Opacity",
+                title: L("Opacity level"),
                 width: encoderWidth,
                 height: encoderRowHeight,
                 decrementAction: .opacityLower,
@@ -152,8 +152,8 @@ struct ControlDeckView: View {
             height: height,
             stepDistance: 18,
             title: title,
-            accessibilityLabel: "\(title) encoder",
-            accessibilityHint: "Drag right to increase. Drag left to decrease."
+            accessibilityLabel: String(format: L("%@ encoder"), title),
+            accessibilityHint: L("Drag right to increase. Drag left to decrease.")
         ) { event in
             connection.sendPadAction(event == .decrement ? decrementAction : incrementAction)
         }
@@ -161,13 +161,13 @@ struct ControlDeckView: View {
 
     private var toolControls: some View {
         HStack(spacing: 10) {
-            ToolPadButton(systemName: "pencil.tip", label: "PEN", isActive: connection.tool == .pen) {
+            ToolPadButton(systemName: "pencil.tip", label: L("PEN"), isActive: connection.tool == .pen) {
                 if connection.tool != .pen {
                     connection.setTool(.pen)
                 }
             }
 
-            ToolPadButton(systemName: "eraser", label: "ERASE", isActive: connection.tool == .eraser) {
+            ToolPadButton(systemName: "eraser", label: L("ERASE"), isActive: connection.tool == .eraser) {
                 if connection.tool != .eraser {
                     connection.setTool(.eraser)
                 }
@@ -177,9 +177,9 @@ struct ControlDeckView: View {
 
     private var pressureReadout: some View {
         ReadoutPanel(
-            title: "PRESSURE",
+            title: L("PRESSURE"),
             value: formattedPressure,
-            footnote: "TILT \(formattedTilt)",
+            footnote: String(format: L("TILT %@"), formattedTilt),
             progress: connection.lastPressure
         )
     }

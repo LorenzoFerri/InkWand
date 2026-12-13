@@ -19,6 +19,9 @@ final class PencilSurfaceView: UIView, UIPencilInteractionDelegate {
         didSet {
             guard isDisplayMode != oldValue else { return }
             applySurfaceAppearance()
+            // The streamed video is the feedback in display mode; a local trail on
+            // top of it would draw a second, offset stroke.
+            if isDisplayMode { finishTrail() }
         }
     }
     private let activeAreaLayer = CAShapeLayer()
@@ -32,8 +35,6 @@ final class PencilSurfaceView: UIView, UIPencilInteractionDelegate {
     private var lastPencilEventDate: Date?
     private var lastPencilContact: LastPencilContact?
     private var activePencilTool: PencilTool?
-    private let outerPadding: CGFloat = 16
-    private let controlDeckReservedHeight: CGFloat = 92
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -158,7 +159,7 @@ final class PencilSurfaceView: UIView, UIPencilInteractionDelegate {
             )
             let localPoint = CGPoint(x: clampedPoint.x - activeArea.minX, y: clampedPoint.y - activeArea.minY)
 
-            if index == touches.count - 1 || phase != .moved {
+            if !isDisplayMode, index == touches.count - 1 || phase != .moved {
                 updateTrail(at: localPoint, phase: phase, pressure: pressure)
             }
 
@@ -380,54 +381,15 @@ final class PencilSurfaceView: UIView, UIPencilInteractionDelegate {
     }
 
     private var activeArea: CGRect {
-        let targetAspect = 16.0 / 9.0
-        let availableBounds = bounds.insetBy(dx: outerPadding, dy: outerPadding)
-        guard availableBounds.width > 0, availableBounds.height > 0 else { return .zero }
-
-        let controlSafeInset = switch controlsPosition {
-        case .top:
-            safeAreaInsets.top
-        case .bottom:
-            safeAreaInsets.bottom
-        }
-        let reservedControls = reservesControlDeckSpace ? min(controlDeckReservedHeight + controlSafeInset, availableBounds.height * 0.30) : 0
-        let reservedInsets: UIEdgeInsets = switch controlsPosition {
-        case .top:
-            UIEdgeInsets(top: reservedControls, left: 0, bottom: 0, right: 0)
-        case .bottom:
-            UIEdgeInsets(top: 0, left: 0, bottom: reservedControls, right: 0)
-        }
-        let tabletBounds = availableBounds.inset(
-            by: reservedInsets
-        )
-        guard tabletBounds.width > 0, tabletBounds.height > 0 else { return .zero }
-
-        let currentAspect = tabletBounds.width / tabletBounds.height
-        if currentAspect < targetAspect {
-            let height = tabletBounds.width / targetAspect
-            let y = switch controlsPosition {
-            case .top:
-                tabletBounds.minY
-            case .bottom:
-                tabletBounds.maxY - height
-            }
-
-            return CGRect(
-                x: tabletBounds.minX,
-                y: y,
-                width: tabletBounds.width,
-                height: height
-            )
-        }
-
-        let width = tabletBounds.height * targetAspect
-        return CGRect(
-            x: tabletBounds.minX + (tabletBounds.width - width) / 2.0,
-            y: tabletBounds.minY,
-            width: width,
-            height: tabletBounds.height
+        SurfaceGeometry.contentRect(
+            in: bounds,
+            aspectRatio: SurfaceGeometry.defaultAspectRatio,
+            reservesControlDeckSpace: reservesControlDeckSpace,
+            controlsPosition: controlsPosition,
+            safeAreaInsets: safeAreaInsets
         )
     }
+
 }
 
 private struct LastPencilContact {
