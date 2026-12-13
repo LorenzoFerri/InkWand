@@ -58,21 +58,34 @@ struct ContentView: View {
     }
 
     private var drawingSurface: some View {
-        ZStack {
-            if connection.deviceMode == .graphicsDisplay {
-                DisplaySurfaceView(image: connection.displayImage, status: connection.displayStatus)
-            } else {
-                Color.black
-            }
-
-            PencilCaptureRepresentable(
-                connection: connection,
-                controlsPosition: controlsPosition,
-                reservesControlDeckSpace: false,
-                isDisplayMode: connection.deviceMode == .graphicsDisplay
+        GeometryReader { proxy in
+            let isDisplayMode = connection.deviceMode == .graphicsDisplay
+            let contentRect = SurfaceGeometry.contentRect(
+                in: CGRect(origin: .zero, size: proxy.size),
+                aspectRatio: isDisplayMode ? connection.displayAspectRatio : SurfaceGeometry.defaultAspectRatio
             )
+
+            ZStack {
+                Color.black
+
+                if isDisplayMode {
+                    // Same rectangle as the pen area in PencilSurfaceView: the video
+                    // pixels and the pen coordinates have to describe the same box.
+                    DisplaySurfaceView(feed: connection.displayFeed)
+                        .frame(width: contentRect.width, height: contentRect.height)
+                        .position(x: contentRect.midX, y: contentRect.midY)
+                }
+
+                PencilCaptureRepresentable(
+                    connection: connection,
+                    controlsPosition: controlsPosition,
+                    reservesControlDeckSpace: false,
+                    isDisplayMode: isDisplayMode,
+                    displayAspectRatio: connection.displayAspectRatio
+                )
+            }
+            .background(Color.black)
         }
-        .background(Color.black)
         .frame(maxWidth: .infinity)
     }
 
@@ -111,13 +124,13 @@ private struct GuidedConnectionView: View {
             }
 
             HStack {
-                Button("Retry") {
+                Button(L("Retry")) {
                     connection.retrySelectedServer()
                 }
                 .buttonStyle(.bordered)
 
                 if connection.selectedServerID != nil {
-                    Button("Choose another computer") {
+                    Button(L("Choose another computer")) {
                         connection.forgetSelectedServer()
                     }
                     .buttonStyle(.bordered)
@@ -137,29 +150,29 @@ private struct GuidedConnectionView: View {
     private var title: String {
         switch connection.state {
         case .waiting:
-            "Open InkWand on your computer"
+            L("Open InkWand on your computer")
         case .searching:
-            "Choose your computer"
+            L("Choose your computer")
         case .connecting:
-            "Connecting..."
+            L("Connecting...")
         case .pairing:
-            "Approve on your computer"
+            L("Approve on your computer")
         case .authenticating:
-            "Checking this computer..."
+            L("Checking this computer...")
         case .connected:
-            "Ready to draw"
+            L("Ready to draw")
         case .failed:
-            "Needs attention"
+            L("Needs attention")
         }
     }
 
     private var subtitle: String {
         if connection.state == .pairing {
-            "InkWand Server is showing a request. Accept it on your computer to authorize this iPad."
+            L("InkWand Server is showing a request. Accept it on your computer to authorize this iPad.")
         } else if connection.discoveredServers.isEmpty {
-            "Make sure your iPad and computer are on the same Wi-Fi network, then keep InkWand Server open."
+            L("Make sure your iPad and computer are on the same Wi-Fi network, then keep InkWand Server open.")
         } else {
-            "Tap the computer you want to use with this iPad."
+            L("Tap the computer you want to use with this iPad.")
         }
     }
 
@@ -168,7 +181,7 @@ private struct GuidedConnectionView: View {
             if connection.discoveredServers.isEmpty {
                 VStack(spacing: 10) {
                     ProgressView()
-                    Text("Looking for InkWand Server...")
+                    Text(L("Looking for InkWand Server..."))
                         .foregroundStyle(.white.opacity(0.72))
                 }
                 .frame(maxWidth: .infinity, minHeight: 140)
@@ -204,9 +217,9 @@ private struct GuidedConnectionView: View {
 
     private func serverStatus(_ server: ServerAdvertisement) -> String {
         if connection.isTrusted(server) {
-            "Already authorized"
+            L("Already authorized")
         } else {
-            "Tap to request access"
+            L("Tap to request access")
         }
     }
 }
