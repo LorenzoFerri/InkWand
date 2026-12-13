@@ -256,11 +256,22 @@ If your layout differs from what is detected, or your Krita shortcuts are custom
 
 ## Graphics screen mode
 
-Grafikscreen (`graphicsDisplay`) turns the iPad into a graphics display: it keeps the same Apple Pencil/touch input path as the original tablet mode, but also streams the computer's Krita canvas back to the iPad as live JPEG frames. The iPad shows the real pixels Krita renders, so the pen lands on the image you see.
+Grafikscreen (`graphicsDisplay`) turns the iPad into a graphics display: it keeps the same Apple Pencil/touch input path as the original tablet mode, but also streams the computer's screen back to the iPad as live JPEG frames. The iPad shows the real pixels the computer renders, and the pen lands on them: video rectangle and pen rectangle come from one shared geometry, and no local trail is drawn in this mode.
 
 ### How to switch
 
-On the iPad, open the options panel and choose **Modus → Grafikscreen**. Switching back to **Grafiktablet** restores the original blank-surface input mode. The selected mode is stored locally on the iPad (`inkwand.deviceMode`) and restored on reconnect.
+On the iPad, open the options panel and choose **Modus → Grafikscreen**. Switching back to **Grafiktablet** restores the original blank-surface input mode (with the local ink trail). The selected mode is stored locally on the iPad (`inkwand.deviceMode`) and restored on reconnect.
+
+### Performance profile
+
+The stream is tuned per transport, and the server clamps whatever the iPad requests:
+
+| Transport | Frame | FPS | JPEG quality | Parallel captures |
+| --- | --- | --- | --- | --- |
+| USB | up to 1920x1440 | 60 | 0.60 | 3 |
+| Wi-Fi | up to 1600x1200 | 30 | 0.60 | 2 |
+
+Captures run in a pool because one `grim` call waits for a compositor frame (16–33 ms on a 60 Hz output); three in parallel sustain 60 fps. Video frames are the only droppable traffic on the session, so a slow link throws old video away instead of delaying stylus input. Details and measurements: [`docs/graphics-display.md`](docs/graphics-display.md).
 
 ### What the computer needs
 
@@ -279,16 +290,20 @@ It reports the detected Krita window region, checks `grim`/`ffmpeg`, captures on
 
 ### What the iPad shows
 
-- The live Krita canvas region as an MJPEG stream (`displayFrame` messages over the existing encrypted session).
-- A status message when the feed is not available (for example, Krita window/canvas geometry not found), instead of a silent black surface.
+- The live screen region as an MJPEG stream (`displayFrame` messages over the existing encrypted session), on the exact rectangle the stylus uses.
+- A status message when the feed is not available (for example, capture backend missing), instead of a silent black surface.
 
 ### Limitations
 
 - **Linux-first:** the implemented capture path is Hyprland/Wayland via `grim`. X11/ffmpeg and Windows capture are not implemented yet.
 - **MJPEG transport:** frames are independent JPEG images sent over the existing encrypted JSON-line session (no separate media socket).
-- **Default 15 fps** (`framesPerSecond: 15`, JPEG quality `0.55`, max frame `1600x1200` unless the iPad requests different bounds).
-- **No hardware video decode/encode:** latency depends on capture, JPEG size, USB/Wi-Fi throughput, and iPad draw time. Expect visible but usable latency; prefer USB for lower jitter.
+- **No hardware video decode/encode:** latency depends on capture, JPEG size, USB/Wi-Fi throughput, and iPad draw time. Prefer USB for lower jitter.
 - **Protocol v3:** display control/frame/status messages require protocol version 3. Older clients that do not send a mode default to Grafiktablet.
+
+### Translated UI
+
+Every iPad string is generated, not written twice: `python3 Tools/localize.py sync --languages de` translates the `L("…")` keys through a public API and rewrites `Apps/iPad/InkWand/Resources/<lang>.lproj/Localizable.strings` (cached in `Tools/.localization-cache.json`). Add a language with `--languages de,fr` and declare it in `CFBundleLocalizations` in `Apps/iPad/xtool-Info.plist`; the script warns if you forget.
+
 
 ## Troubleshooting
 

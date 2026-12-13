@@ -74,20 +74,38 @@ Sent when the mode changes and whenever streaming starts or fails. The iPad shou
    ```
    All four fields are integers (screen/canvas region coordinates; `width`/`height` > 0).
 3. Server captures that region repeatedly:
-   - Linux/Wayland/Hyprland: `grim -g "x,y wxh" -t jpeg -q <quality> -` / temp file.
+   - Linux/Wayland/Hyprland: `grim -g "x,y wxh" -t jpeg -q <quality> -`.
    - Linux/X11 (planned): `ffmpeg` capture path.
    - Windows: not implemented yet.
+   - Captures run in a small pool (see [Transport profiles](#transport-profiles)) because a single in-flight capture waits for the compositor and tops out near 30 fps on a 60 Hz output.
 4. Server sends each encoded frame as `.displayFrame` over the existing encrypted JSON-line session (same secure channel as input messages).
 5. On stop/mode change, server sends `.displayControl` handling result / `.displayStatus(streaming:false, ...)` and stops capture.
 
 The capture loop is MJPEG (independent JPEG frames). There is no inter-frame codec, no hardware decode requirement, and no separate media socket.
 
+### Transport profiles
+
+`DisplayControl` is a wish, not a command: the server clamps it to what the current transport can carry (`Apps/Server/Sources/InkWandServer/Display/DisplayProfile.swift`). The defaults below were measured on a 1920x1080 Hyprland output.
+
+| Transport | Max frame | Target fps | Quality | Concurrent captures |
+| --- | --- | --- | --- | --- |
+| USB | 1920x1440 | 60 | 0.60 | 3 |
+| Wi-Fi (default) | 1600x1200 | 30 | 0.60 | 2 |
+
+- Capture cost is dominated by the compositor's frame cadence: one `grim` call takes 16–33 ms of wall clock, so a single capture cannot reach 60 fps. Three in parallel sustain 60 fps at roughly 0.6 core of CPU.
+- Scaled sizes only cost extra: 1280x720 (factor 0.6667) measured 83 ms per capture against 17–33 ms at 1600x900 (factor 0.8333), because `grim` re-samples off the compositor's frame boundaries. Prefer native or near-native sizes.
+- Frame bytes at 1920x1080: q50 ≈ 230 KB, q60 ≈ 258 KB. At 1600x900: q50 ≈ 108 KB, q60 ≈ 120 KB.
+- A safety net lowers quality by 0.10, then the frame rate by 5 fps, after three consecutive 2-second windows that stay below 60% of the target. It never raises them again within a session.
+
+Video frames are the only droppable traffic on the session: `TabletClient.enqueueDisplayFrame` keeps just the newest pending frame and writes it from a dedicated writer, so a slow socket discards old video instead of delaying stylus input behind a video backlog.
+
 ## Coordinate mapping
 
-- The streamed frame represents the **Krita canvas region** (the pixels the user is drawing on), not the whole desktop.
-- `TabletHello.canvasWidth` / `canvasHeight` remain the iPad's active canvas size in canvas pixels and continue to define stylus/touch mapping. The server maps incoming pencil/touch coordinates from the iPad canvas space into the target canvas/input space as before.
-- `DisplayFrame.width` / `height` describe the encoded frame's pixel size. The iPad scales the frame to its display while preserving the aspect mapping used for input, so stylus position and displayed pixels stay aligned.
+- The streamed frame represents the **captured screen region** (the whole monitor when the Krita window covers it), not a separate canvas rendering.
+- The iPad maps the pen from `0...1` across the video rectangle and the server maps that onto the captured region (`TabletMapper`), so the two rectangles must be identical: `SurfaceGeometry.contentRect` is the single source of the rectangle, used by both `PencilSurfaceView.activeArea` and the video view in `ContentView`.
+- The rectangle's aspect ratio comes from `DisplayStatus.sourceWidth / sourceHeight` (falling back to the last frame's size, then 16:9), so a non-16:9 monitor does not letterbox the pen away from the pixels.
 - `DisplayStatus.sourceX/Y/Width/Height` report the captured source region in screen coordinates for diagnostics.
+- In `graphicsDisplay` the iPad draws **no local trail**: the streamed frame is the feedback, and a local stroke would appear as a second, offset line. Switching back to `graphicsTablet` ends any open trail and restores the local one.
 
 ## Environment requirements
 
@@ -107,14 +125,29 @@ Look for these signals when diagnosing graphics-display mode:
 | `grim` missing or failing | `display-check.sh` | `ERROR: neither 'grim' nor 'ffmpeg' is installed` or `Capture: FAILED (...)` with stderr. Run `grim -g "x,y wxh" -t jpeg -q 80 /tmp/test.jpg` manually. |
 | Krita plugin not reachable | `~/.local/state/inkwand/krita-bridge.log` | Missing `listening on 127.0.0.1:24819` after Krita restart; server falls back / reports geometry unavailable. |
 | Bridge geometry request/response mismatch | Krita bridge log / server logs | Bad/unknown action lines in bridge log; malformed JSON errors. Geometry response must be one JSON line with integer `x,y,width,height`. |
-| Choppy stream | server/iPad logs, network | Lower `framesPerSecond` / `quality` in `DisplayControl`; prefer USB (`iproxy`) over Wi-Fi. Default target is 15 fps JPEG. |
+| Choppy stream | server/iPad logs, network | Check the `display frame stats` line for `sent`/`dropped`, then lower `maxWidth`/`framesPerSecond`/`quality` in `DisplayControl`; prefer USB (`iproxy`) over Wi-Fi. Wi-Fi already clamps to 1600x1200 @ 30 fps, USB runs 1920x1440 @ 60 fps. |
+| Stylus offset from the pixels | iPad layout | Video and pen area must come from `SurfaceGeometry.contentRect` with the same aspect ratio. A fixed 16:9 box against a non-16:9 capture shifts the stroke. |
+| Shadow stroke under the pen | iPad, `graphicsDisplay` | A local trail is still drawn; `PencilSurfaceView` must skip `updateTrail` while `isDisplayMode`. |
 | Mode resets after restart | iPad local state | Persistence key is `inkwand.deviceMode`; missing/failed restore falls back to `graphicsTablet`. |
 | Protocol mismatch | server logs | `protocolVersion` incompatibility (server expects version 3). Old clients that omit `TabletHello.mode` are treated as `graphicsTablet`. |
 
 ## Limitations
 
 - MJPEG over the existing encrypted JSON-line session: simple and robust, but not bandwidth-efficient.
-- Default target is 15 fps; latency depends on capture time, encode size, Wi-Fi/USB throughput, and iPad decode/draw.
+- Latency depends on capture time, encode size, Wi-Fi/USB throughput, and iPad decode/draw.
 - No hardware video decoding/encoding pipeline; frames are independent JPEGs.
 - Linux/Wayland (Hyprland + `grim`) is the first implemented capture path. X11/ffmpeg and Windows capture are not implemented yet.
 - The feature is only active while the iPad is in `Grafikscreen` mode and the server is receiving `DisplayControl` start/update requests.
+
+## Localisation
+
+Every user-visible iPad string is written as `L("English source text")` (`Apps/iPad/InkWand/App/Localization.swift`). The tables under `Apps/iPad/InkWand/Resources/<lang>.lproj/Localizable.strings` are **generated**, never edited:
+
+```bash
+python3 Tools/localize.py scan                  # list keys found in the sources
+python3 Tools/localize.py sync --languages de   # translate missing keys, rewrite tables
+python3 Tools/localize.py check --languages de  # non-zero exit if anything is missing
+```
+
+`sync` calls a public translation API (Google's translate endpoint, MyMemory as fallback) and caches results in `Tools/.localization-cache.json`, so a repeat run costs no requests. Format placeholders (`%@`) are masked before the request and restored after; if a provider loses one, the source text is kept and reported instead of writing a broken format string. A new language also has to be declared in `CFBundleLocalizations` in `Apps/iPad/xtool-Info.plist` — the script warns when it is missing.
+
