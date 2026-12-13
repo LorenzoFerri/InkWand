@@ -537,13 +537,20 @@ final class TabletSessionCoordinator: @unchecked Sendable {
             lock.unlock()
             return displayStreamer
         }
+        let transport = activeTransport
+        lock.unlock()
         let streamer = DisplayStreamer(
+            transport: transport,
             regionProvider: { DisplayRegionResolver.resolve() },
-            send: { [weak client] message in
+            sendDisplayFrame: { [weak client] message in
+                client?.enqueueDisplayFrame(message)
+            },
+            sendControl: { [weak client] message in
                 guard let client else { return }
                 try client.sendMessage(message)
             }
         )
+        lock.lock()
         displayStreamer = streamer
         lock.unlock()
         return streamer

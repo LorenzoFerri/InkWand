@@ -94,6 +94,62 @@ final class DisplayStreamingTests: XCTestCase {
         XCTAssertFalse(DisplayStreamer.isEnabled(environment: ["INKWAND_DISPLAY_STREAM": "0"]))
     }
 
+    func testUSBProfileRunsFullScreenAtSixtyFPS() {
+        let profile = DisplayProfile.forTransport("USB")
+        XCTAssertEqual(profile.maxWidth, 1920)
+        XCTAssertEqual(profile.maxHeight, 1440)
+        XCTAssertEqual(profile.framesPerSecond, 60)
+        XCTAssertEqual(profile.captureSlots, 3)
+    }
+
+    func testWiFiProfileStaysModest() {
+        let profile = DisplayProfile.forTransport("Wi-Fi")
+        XCTAssertEqual(profile.maxWidth, 1600)
+        XCTAssertEqual(profile.maxHeight, 1200)
+        XCTAssertEqual(profile.framesPerSecond, 30)
+        XCTAssertEqual(profile.captureSlots, 2)
+    }
+
+    func testProfileClampsRequestsToTransportCeiling() {
+        let wifi = DisplayProfile.forTransport("Wi-Fi")
+        let wish = DisplayControl(action: .start, maxWidth: 1920, maxHeight: 1080, framesPerSecond: 60, quality: 0.9)
+        let clamped = wifi.clamped(wish)
+        XCTAssertEqual(clamped.maxWidth, 1600)
+        XCTAssertEqual(clamped.maxHeight, 1080)
+        XCTAssertEqual(clamped.framesPerSecond, 30)
+        XCTAssertEqual(clamped.quality, 0.60)
+        XCTAssertEqual(clamped.captureSlots, 2)
+    }
+
+    func testProfileKeepsSmallerRequestsAndTreatsZeroAsNoPreference() {
+        let usb = DisplayProfile.forTransport("USB")
+        let modest = usb.clamped(DisplayControl(action: .start, maxWidth: 960, maxHeight: 540, framesPerSecond: 24, quality: 0.4))
+        XCTAssertEqual(modest.maxWidth, 960)
+        XCTAssertEqual(modest.maxHeight, 540)
+        XCTAssertEqual(modest.framesPerSecond, 24)
+        XCTAssertEqual(modest.quality, 0.4)
+
+        let unspecific = usb.clamped(DisplayControl(action: .stop, maxWidth: 0, maxHeight: 0, framesPerSecond: 0, quality: 0))
+        XCTAssertEqual(unspecific.maxWidth, usb.maxWidth)
+        XCTAssertEqual(unspecific.framesPerSecond, usb.framesPerSecond)
+        XCTAssertEqual(unspecific.quality, usb.quality)
+    }
+
+    func testProfileDegradesQualityBeforeFrameRateAndNeverRaisesItBack() {
+        var profile = DisplayProfile.forTransport("Wi-Fi")
+        let start = profile
+        for _ in 0..<5 {
+            let next = profile.degraded()
+            XCTAssertLessThanOrEqual(next.quality, profile.quality)
+            XCTAssertLessThanOrEqual(next.framesPerSecond, profile.framesPerSecond)
+            profile = next
+        }
+        XCTAssertLessThan(profile.quality, start.quality)
+        XCTAssertLessThan(profile.framesPerSecond, start.framesPerSecond)
+        XCTAssertGreaterThanOrEqual(profile.framesPerSecond, DisplayProfile.minimumFPS)
+        XCTAssertGreaterThanOrEqual(profile.quality, DisplayProfile.minimumQuality)
+    }
+
     func testModeSwitchToTabletStopsWithoutCreatingAStreamer() throws {
         let coordinator = try makeCoordinator()
         // Must not deadlock: the real call path happens while the state lock has
