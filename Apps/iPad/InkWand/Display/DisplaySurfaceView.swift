@@ -21,7 +21,12 @@ struct DisplaySurfaceView: View {
             Color.black
 
             if let image = feed.image {
-                DisplayImageRenderView(image: image)
+                // `resizable()` stretches the whole frame into the fixed rect.
+                // A UIViewRepresentable UIImageView instead reported its intrinsic
+                // size (the decoded frame's pixel size), overflowed the rect, and
+                // the rounded clip centre-cropped the picture — twice.
+                Image(uiImage: image)
+                    .resizable()
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "rectangle.on.rectangle")
@@ -52,45 +57,3 @@ struct DisplaySurfaceView: View {
     }
 }
 
-/// `UIImageView` behind the feed: swapping `image` only changes layer contents, so
-/// a new frame costs no SwiftUI layout pass.
-private struct DisplayImageRenderView: UIViewRepresentable {
-    let image: UIImage
-
-    func makeUIView(context: Context) -> UIImageView {
-        let view = UIImageView()
-        view.contentMode = .scaleToFill
-        view.backgroundColor = .black
-        view.clipsToBounds = true
-        view.layer.actions = [
-            "contents": NSNull(),
-            "bounds": NSNull(),
-            "position": NSNull(),
-        ]
-        view.image = image
-        return view
-    }
-
-    func updateUIView(_ uiView: UIImageView, context: Context) {
-        guard uiView.image !== image else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        uiView.image = image
-        CATransaction.commit()
-    }
-
-    /// Report the size SwiftUI proposed (the tablet rectangle), not the image's
-    /// intrinsic size. Without this the `UIImageView` sizes to the decoded frame
-    /// (e.g. 1600×900 pt), overflows the rectangle, and the rounded clip crops
-    /// the outer parts of the picture away centre-crop style.
-    func sizeThatFits(
-        _ proposal: ProposedViewSize,
-        uiView: UIImageView,
-        context: Context
-    ) -> CGSize {
-        CGSize(
-            width: proposal.width ?? uiView.bounds.width,
-            height: proposal.height ?? uiView.bounds.height
-        )
-    }
-}
