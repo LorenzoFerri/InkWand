@@ -99,7 +99,7 @@ final class DisplayStreamingTests: XCTestCase {
         XCTAssertEqual(profile.maxWidth, 1920)
         XCTAssertEqual(profile.maxHeight, 1440)
         XCTAssertEqual(profile.framesPerSecond, 60)
-        XCTAssertEqual(profile.captureSlots, 3)
+        XCTAssertEqual(profile.captureSlots, 4)
     }
 
     func testWiFiProfileStaysModest() {

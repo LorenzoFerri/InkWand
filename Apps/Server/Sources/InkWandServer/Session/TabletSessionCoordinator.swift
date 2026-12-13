@@ -548,6 +548,9 @@ final class TabletSessionCoordinator: @unchecked Sendable {
             sendControl: { [weak client] message in
                 guard let client else { return }
                 try client.sendMessage(message)
+            },
+            socketDrops: { [weak client] in
+                client?.droppedDisplayFrameCount ?? 0
             }
         )
         lock.lock()

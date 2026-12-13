@@ -10,7 +10,13 @@ import InkWandCore
 /// Frames are produced by a small pool of concurrent captures instead of one capture
 /// per tick. Capture cost is bound by the compositor's frame cadence (a single
 /// in-flight capture tops out around 30 fps on a 60 Hz output), while the CPU cost per
-/// frame is small enough that two or three in parallel reach the refresh rate.
+/// frame is small enough that three or four in parallel reach the refresh rate.
+///
+/// Completions are *not* sent in capture order. Parallel captures finish out of order,
+/// so a streamer that only accepts the highest sequence at capture **start** throws
+/// away a third of the finished frames on USB (measured: 60 captures/s, 45 sent/s).
+/// Instead every finished frame replaces the pending one and a pacer sends the newest
+/// at the profile's frame rate.
 final class DisplayStreamer: @unchecked Sendable {
     private let lock = NSLock()
     private let queue = DispatchQueue(label: "inkwand.display-streamer")
@@ -24,6 +30,8 @@ final class DisplayStreamer: @unchecked Sendable {
     /// Lossless: status and error messages must arrive.
     private let sendControl: (InkMessage) throws -> Void
     private let regionProvider: () -> DisplayRegion
+    /// Frames the socket writer threw away because it was still busy. Diagnostics only.
+    private let socketDrops: () -> UInt64
     private let environment: [String: String]
     private let transportProfile: DisplayProfile
     private let regionRefreshInterval: TimeInterval = 5
@@ -31,11 +39,15 @@ final class DisplayStreamer: @unchecked Sendable {
     private var running = false
     private var control: DisplayControl?
     private var activeCaptures = 0
+    /// Completion order, not capture start: only finished frames can be sent.
     private var sequence: UInt64 = 0
-    private var lastSentSequence: UInt64 = 0
+    private var pendingFrame: PendingDisplayFrame?
+    private var lastSentAt: Date = .distantPast
+    private var drainScheduled = false
     private var lastStatsAt: Date = .distantPast
     private var framesSent: UInt64 = 0
-    private var framesDropped: UInt64 = 0
+    /// A finished frame was replaced by an even newer one before it could be sent.
+    private var framesReplaced: UInt64 = 0
     private var didReportFailure = false
     private var cachedRegion: DisplayRegion?
     private var regionResolvedAt: Date = .distantPast
@@ -46,17 +58,27 @@ final class DisplayStreamer: @unchecked Sendable {
     private var tuningWindowSent: UInt64 = 0
     private var tuningBelowCount = 0
 
+    private struct PendingDisplayFrame {
+        var sequence: UInt64
+        var jpeg: Data
+        var width: Int
+        var height: Int
+        var capturedAt: Double
+    }
+
     init(
         transport: String,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         regionProvider: @escaping () -> DisplayRegion,
         sendDisplayFrame: @escaping (InkMessage) -> Void,
-        sendControl: @escaping (InkMessage) throws -> Void
+        sendControl: @escaping (InkMessage) throws -> Void,
+        socketDrops: @escaping () -> UInt64 = { 0 }
     ) {
         self.environment = environment
         self.regionProvider = regionProvider
         self.sendDisplayFrame = sendDisplayFrame
         self.sendControl = sendControl
+        self.socketDrops = socketDrops
         self.transportProfile = DisplayProfile.forTransport(transport)
         self.currentProfile = transportProfile
     }
@@ -87,8 +109,10 @@ final class DisplayStreamer: @unchecked Sendable {
             // moved to another screen since the last session.
             cachedRegion = nil
             didReportFailure = false
+            pendingFrame = nil
+            lastSentAt = .distantPast
             tuningWindowStart = Date()
-            tuningWindowSent = 0
+            tuningWindowSent = framesSent
             tuningBelowCount = 0
         }
         let profile = currentProfile
@@ -113,6 +137,7 @@ final class DisplayStreamer: @unchecked Sendable {
         let wasRunning = running
         if control.action == .stop {
             running = false
+            pendingFrame = nil
         }
         lock.unlock()
         if control.action == .stop, wasRunning {
@@ -125,6 +150,7 @@ final class DisplayStreamer: @unchecked Sendable {
         let wasRunning = running
         running = false
         control = nil
+        pendingFrame = nil
         lock.unlock()
         if wasRunning {
             ServerLog.info("display stream stopped")
@@ -179,7 +205,6 @@ final class DisplayStreamer: @unchecked Sendable {
         lock.unlock()
         guard isRunning else { return }
 
-        let sequence = nextSequence()
         let capturedAt = Date().timeIntervalSinceReferenceDate
         let region = currentRegion()
 
@@ -197,31 +222,87 @@ final class DisplayStreamer: @unchecked Sendable {
                 quality: profile.quality,
                 environment: environment
             )
-            deliver(frame: frame, sequence: sequence, capturedAt: capturedAt)
+            accept(frame: frame, capturedAt: capturedAt)
         } catch {
             reportFailure(error: error, region: region)
         }
     }
 
-    /// Sends a finished frame unless a newer one already went out.
-    private func deliver(frame: CapturedFrame, sequence: UInt64, capturedAt: Double) {
-        lock.lock()
-        let isNewest = sequence > lastSentSequence
-        if isNewest {
-            lastSentSequence = sequence
-            framesSent += 1
-        } else {
-            framesDropped += 1
+    /// Hands a finished frame to the serial queue that owns the send state.
+    private func accept(frame: CapturedFrame, capturedAt: Double) {
+        queue.async { [weak self] in
+            self?.store(frame: frame, capturedAt: capturedAt)
         }
-        let isRunning = running
+    }
+
+    private func store(frame: CapturedFrame, capturedAt: Double) {
+        lock.lock()
+        guard running else {
+            lock.unlock()
+            return
+        }
+        sequence &+= 1
+        if pendingFrame != nil {
+            // A newer frame arrived before the pacer could send the previous one.
+            framesReplaced += 1
+        }
+        pendingFrame = PendingDisplayFrame(
+            sequence: sequence,
+            jpeg: frame.jpeg,
+            width: frame.width,
+            height: frame.height,
+            capturedAt: capturedAt
+        )
         lock.unlock()
 
-        guard isNewest, isRunning else { return }
+        if let ready = takePending(force: false) {
+            emit(ready)
+        }
+    }
+
+    /// Takes the newest finished frame if the pacer is due, otherwise schedules itself
+    /// for the moment it becomes due.
+    private func takePending(force: Bool) -> PendingDisplayFrame? {
+        lock.lock()
+        guard running, let pending = pendingFrame else {
+            lock.unlock()
+            return nil
+        }
+        let now = Date()
+        let interval = 1.0 / normalizedFPS(currentProfile.framesPerSecond)
+        let due = lastSentAt.addingTimeInterval(interval)
+        if !force, now < due {
+            if !drainScheduled {
+                drainScheduled = true
+                let delay = due.timeIntervalSince(now)
+                lock.unlock()
+                queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self else { return }
+                    self.lock.lock()
+                    self.drainScheduled = false
+                    self.lock.unlock()
+                    if let ready = self.takePending(force: true) {
+                        self.emit(ready)
+                    }
+                }
+                return nil
+            }
+            lock.unlock()
+            return nil
+        }
+        pendingFrame = nil
+        lastSentAt = now
+        framesSent += 1
+        lock.unlock()
+        return pending
+    }
+
+    private func emit(_ frame: PendingDisplayFrame) {
         sendDisplayFrame(.displayFrame(DisplayFrame(
-            sequence: sequence,
+            sequence: frame.sequence,
             width: Double(frame.width),
             height: Double(frame.height),
-            capturedAt: capturedAt,
+            capturedAt: frame.capturedAt,
             jpeg: frame.jpeg
         )))
     }
@@ -229,7 +310,16 @@ final class DisplayStreamer: @unchecked Sendable {
     private func releaseCaptureSlot() {
         lock.lock()
         activeCaptures = max(0, activeCaptures - 1)
+        let profile = currentProfile
+        let isRunning = running
         lock.unlock()
+
+        // Refill right away instead of waiting for the next tick: at 60 fps the tick
+        // interval is as long as the gap between completions and would drain the pool.
+        guard isRunning else { return }
+        queue.async { [weak self] in
+            self?.fillPipeline(profile: profile)
+        }
     }
 
     /// Steps quality, then frame rate, down while the link falls short of the target.
@@ -294,18 +384,12 @@ final class DisplayStreamer: @unchecked Sendable {
         return fresh
     }
 
-    private func nextSequence() -> UInt64 {
-        lock.lock()
-        defer { lock.unlock() }
-        sequence &+= 1
-        return sequence
-    }
-
     private func reportFailure(error: Error, region: DisplayRegion) {
         lock.lock()
         let shouldReport = !didReportFailure
         didReportFailure = true
         running = false
+        pendingFrame = nil
         lock.unlock()
         guard shouldReport else { return }
 
@@ -325,17 +409,17 @@ final class DisplayStreamer: @unchecked Sendable {
         let now = Date()
         let isDue = now.timeIntervalSince(lastStatsAt) >= 5
         let sent = framesSent
-        let dropped = framesDropped
+        let replaced = framesReplaced
         let profile = currentProfile
         if isDue {
             lastStatsAt = now
-            tuningWindowSent = framesSent
         }
         lock.unlock()
 
         guard isDue else { return }
+        let socketDropCount = socketDrops()
         ServerLog.info(
-            "display frame stats sent=\(sent) dropped=\(dropped) "
+            "display frame stats sent=\(sent) replaced=\(replaced) socketDropped=\(socketDropCount) "
                 + "q\(String(format: "%.2f", profile.quality)) "
                 + "\(Int(profile.framesPerSecond))fps"
         )

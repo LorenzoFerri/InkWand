@@ -21,6 +21,10 @@ struct DisplayProfile: Equatable, Sendable {
     /// Measured on a 1920x1080 Hyprland output: one capture costs 16-33 ms of wall
     /// clock because it waits for a compositor frame, three in parallel sustain 60 fps
     /// at ~0.6 core of CPU, and 1600x900 q60 frames are ~120 KB each.
+    ///
+    /// USB runs one capture more than the frame rate needs: parallel captures finish out
+    /// of order, and the spare slot keeps a demoted frame from having to wait for the
+    /// next capture.
     static func forTransport(_ transport: String) -> DisplayProfile {
         switch transport.uppercased() {
         case "USB":
@@ -29,7 +33,7 @@ struct DisplayProfile: Equatable, Sendable {
                 maxHeight: 1440,
                 framesPerSecond: 60,
                 quality: 0.60,
-                captureSlots: 3
+                captureSlots: 4
             )
         default:
             return DisplayProfile(
