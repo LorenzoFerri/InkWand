@@ -74,9 +74,9 @@ Sent when the mode changes and whenever streaming starts or fails. The iPad shou
    ```
    All four fields are integers (screen/canvas region coordinates; `width`/`height` > 0).
 3. Server captures that region repeatedly:
-   - Linux/Wayland/Hyprland: `grim -g "x,y wxh" -t jpeg -q <quality> -`.
-   - Linux/X11 (planned): `ffmpeg` capture path.
-   - Windows: not implemented yet.
+   - Linux/Wayland/Hyprland: `grim -g "x,y wxh" -t jpeg -q <quality> -`; Linux/X11 fallback: `ffmpeg -f x11grab` at the region offset.
+   - macOS: `screencapture -x -t jpg -R x,y,w,h <file>` (native tool; Screen Recording permission applies), transcoded by `ffmpeg` when a scaled frame is wanted; `ffmpeg -f avfoundation -i "1:none"` + crop as fallback.
+   - Windows: `ffmpeg -f gdigrab -video_size wxh -offset_x x -offset_y y -i desktop`; PowerShell/GDI one-shot screenshot as fallback when `ffmpeg` is missing.
    - Captures run in a small pool (see [Transport profiles](#transport-profiles)) because a single in-flight capture waits for the compositor and tops out near 30 fps on a 60 Hz output.
 4. Server sends each encoded frame as `.displayFrame` over the existing encrypted JSON-line session (same secure channel as input messages).
 5. On stop/mode change, server sends `.displayControl` handling result / `.displayStatus(streaming:false, ...)` and stops capture.
@@ -111,7 +111,9 @@ Video frames are the only droppable traffic on the session: `TabletClient.enqueu
 ## Environment requirements
 
 - Linux/Wayland/Hyprland capture path: `hyprctl` (to locate Krita window) and `grim` (to capture JPEG frames).
-- Linux/X11 capture path (planned): `ffmpeg`.
+- Linux/X11 capture path: `ffmpeg` (`x11grab`) when `grim` is missing.
+- macOS capture path: the built-in `screencapture` tool (Screen Recording permission for the server app/terminal required); `ffmpeg` for downscaling/quality, AVFoundation capture as fallback. Region = main display (`CGDisplayBounds`).
+- Windows capture path: `ffmpeg` (`gdigrab`) or the PowerShell/GDI fallback. Region = primary display (`GetSystemMetrics`).
 - Krita plugin installed and enabled (`Apps/KritaPlugin/install.sh`), listening on `127.0.0.1:24819` (or `INKWAND_KRITA_BRIDGE_PORT`).
 - Use `Apps/Server/scripts/display-check.sh` to verify capture prerequisites and print a ready-to-use `grim` geometry.
 
@@ -137,7 +139,7 @@ Look for these signals when diagnosing graphics-display mode:
 - MJPEG over the existing encrypted JSON-line session: simple and robust, but not bandwidth-efficient.
 - Latency depends on capture time, encode size, Wi-Fi/USB throughput, and iPad decode/draw.
 - No hardware video decoding/encoding pipeline; frames are independent JPEGs.
-- Linux/Wayland (Hyprland + `grim`) is the first implemented capture path. X11/ffmpeg and Windows capture are not implemented yet.
+- Capture paths: Linux/Wayland (Hyprland + `grim`, `x11grab` fallback), macOS (`screencapture` + AVFoundation fallback), Windows (`gdigrab` + PowerShell/GDI fallback). On macOS/Windows the mirrored region is the primary display; only the Hyprland path mirrors the monitor showing the Krita window. Windows pen input is `SendInput` mouse emulation, so pressure/tilt/eraser are not exposed to Windows apps (the Krita plugin still receives PEN/ERASE); macOS posts real tablet events including pressure, tilt and eraser.
 - The feature is only active while the iPad is in `Grafikscreen` mode and the server is receiving `DisplayControl` start/update requests.
 
 ## Localisation

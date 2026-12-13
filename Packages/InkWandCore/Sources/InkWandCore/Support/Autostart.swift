@@ -24,6 +24,44 @@ public struct AutostartEntry: Equatable, Sendable {
     private static func escapeDesktopExec(_ value: String) -> String {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
+
+    /// Label of the macOS LaunchAgent (`~/Library/LaunchAgents/<label>.plist`).
+    public static let launchAgentLabel = "app.inkwand.InkWandServer"
+
+    /// The LaunchAgent plist macOS reads at login (`RunAtLoad`). Generated on
+    /// every platform so the content is testable anywhere; only written on macOS.
+    public var launchAgentPlist: String {
+        """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0">
+        <dict>
+        \t<key>Label</key>
+        \t<string>\(Self.launchAgentLabel)</string>
+        \t<key>ProgramArguments</key>
+        \t<array>
+        \t\t<string>\(Self.escapePlist(appImagePath))</string>
+        \t</array>
+        \t<key>RunAtLoad</key>
+        \t<true/>
+        </dict>
+        </plist>
+        """
+    }
+
+    static func escapePlist(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+    }
+
+    static func unescapePlist(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "&lt;", with: "<")
+            .replacingOccurrences(of: "&gt;", with: ">")
+            .replacingOccurrences(of: "&amp;", with: "&")
+    }
 }
 
 public enum AutostartState: Equatable, Sendable {
@@ -50,6 +88,11 @@ public final class AutostartManager: @unchecked Sendable {
             .appendingPathComponent("Programs")
             .appendingPathComponent("Startup")
             .appendingPathComponent("InkWandServer.cmd")
+        #elseif os(macOS)
+        return homeDirectory
+            .appendingPathComponent("Library")
+            .appendingPathComponent("LaunchAgents", isDirectory: true)
+            .appendingPathComponent("\(AutostartEntry.launchAgentLabel).plist")
         #else
         return homeDirectory
             .appendingPathComponent(".config")
@@ -64,6 +107,10 @@ public final class AutostartManager: @unchecked Sendable {
         }
         #if os(Windows)
         let path = Self.extractWindowsCommandPath(from: contents)
+        guard !path.isEmpty else { return .disabled }
+        return path == expectedAppImagePath ? .enabled(path: path) : .stale(path: path, expectedPath: expectedAppImagePath)
+        #elseif os(macOS)
+        let path = Self.extractLaunchAgentPath(from: contents)
         guard !path.isEmpty else { return .disabled }
         return path == expectedAppImagePath ? .enabled(path: path) : .stale(path: path, expectedPath: expectedAppImagePath)
         #else
@@ -81,6 +128,9 @@ public final class AutostartManager: @unchecked Sendable {
         let escaped = appImagePath.replacingOccurrences(of: "\"", with: "\"\"")
         let script = "@echo off\r\nstart \"\" \"" + escaped + "\"\r\n"
         try script.write(to: fileURL, atomically: true, encoding: .utf8)
+        #elseif os(macOS)
+        let entry = AutostartEntry(name: name, appImagePath: appImagePath)
+        try entry.launchAgentPlist.write(to: fileURL, atomically: true, encoding: .utf8)
         #else
         let entry = AutostartEntry(name: name, appImagePath: appImagePath)
         try entry.desktopFile.write(to: fileURL, atomically: true, encoding: .utf8)
@@ -91,6 +141,18 @@ public final class AutostartManager: @unchecked Sendable {
         guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
         try FileManager.default.removeItem(at: fileURL)
     }
+
+    #if os(macOS)
+    private static func extractLaunchAgentPath(from contents: String) -> String {
+        // The binary path is the first <string> inside <key>ProgramArguments</key>.
+        guard let keyRange = contents.range(of: "<key>ProgramArguments</key>") else { return "" }
+        let rest = contents[keyRange.upperBound...]
+        guard let open = rest.range(of: "<string>") else { return "" }
+        let value = rest[open.upperBound...]
+        guard let close = value.range(of: "</string>") else { return "" }
+        return AutostartEntry.unescapePlist(String(value[..<close.lowerBound]))
+    }
+    #endif
 
     #if os(Windows)
     private static func extractWindowsCommandPath(from contents: String) -> String {

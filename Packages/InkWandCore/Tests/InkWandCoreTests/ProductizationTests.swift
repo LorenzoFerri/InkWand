@@ -192,6 +192,19 @@ final class ProductizationTests: XCTestCase {
         XCTAssertEqual(manager.state(expectedAppImagePath: "/tmp/InkWand.AppImage"), .disabled)
     }
 
+    func testLaunchAgentPlistCarriesLabelPathAndRunAtLoad() {
+        let entry = AutostartEntry(name: "InkWand", appImagePath: "/Applications/InkWandServer.app/Contents/MacOS/InkWandServer")
+        let plist = entry.launchAgentPlist
+        XCTAssertTrue(plist.contains("<string>\(AutostartEntry.launchAgentLabel)</string>"))
+        XCTAssertTrue(plist.contains("<string>/Applications/InkWandServer.app/Contents/MacOS/InkWandServer</string>"))
+        XCTAssertTrue(plist.contains("<key>RunAtLoad</key>"))
+        XCTAssertTrue(plist.contains("<true/>"))
+
+        // XML metacharacters in the path must not break the plist.
+        let tricky = AutostartEntry(name: "InkWand", appImagePath: "/tmp/A & B <test>/InkWandServer")
+        XCTAssertTrue(tricky.launchAgentPlist.contains("/tmp/A &amp; B &lt;test&gt;/InkWandServer"))
+    }
+
     func testDefaultProductPathsUsePlatformConventions() {
         let paths = ProductPaths.default
         #if os(macOS)
