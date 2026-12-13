@@ -89,10 +89,11 @@ The capture loop is MJPEG (independent JPEG frames). There is no inter-frame cod
 
 | Transport | Max frame | Target fps | Quality | Concurrent captures |
 | --- | --- | --- | --- | --- |
-| USB | 1920x1440 | 60 | 0.60 | 3 |
+| USB | 1920x1440 | 60 | 0.60 | 4 |
 | Wi-Fi (default) | 1600x1200 | 30 | 0.60 | 2 |
 
-- Capture cost is dominated by the compositor's frame cadence: one `grim` call takes 16–33 ms of wall clock, so a single capture cannot reach 60 fps. Three in parallel sustain 60 fps at roughly 0.6 core of CPU.
+- Capture cost is dominated by the compositor's frame cadence: one `grim` call takes 16–33 ms of wall clock, so a single capture cannot reach 60 fps. Parallel captures sustain the rate (3 in parallel already reached ~60 fps at roughly 0.6 core of CPU; USB runs 4 for headroom).
+- Frames are handed off in **completion order**, not capture-start order: the newest finished frame replaces a still-waiting one, a pacer emits at the target rate, and a freed capture slot is refilled immediately. Sending in start order lost about a quarter of the frames, because a slow capture lane delayed every newer frame behind it.
 - Scaled sizes only cost extra: 1280x720 (factor 0.6667) measured 83 ms per capture against 17–33 ms at 1600x900 (factor 0.8333), because `grim` re-samples off the compositor's frame boundaries. Prefer native or near-native sizes.
 - Frame bytes at 1920x1080: q50 ≈ 230 KB, q60 ≈ 258 KB. At 1600x900: q50 ≈ 108 KB, q60 ≈ 120 KB.
 - A safety net lowers quality by 0.10, then the frame rate by 5 fps, after three consecutive 2-second windows that stay below 60% of the target. It never raises them again within a session.
@@ -103,7 +104,7 @@ Video frames are the only droppable traffic on the session: `TabletClient.enqueu
 
 - The streamed frame represents the **captured screen region** (the whole monitor when the Krita window covers it), not a separate canvas rendering.
 - The iPad maps the pen from `0...1` across the video rectangle and the server maps that onto the captured region (`TabletMapper`), so the two rectangles must be identical: `SurfaceGeometry.contentRect` is the single source of the rectangle, used by both `PencilSurfaceView.activeArea` and the video view in `ContentView`.
-- The rectangle's aspect ratio comes from `DisplayStatus.sourceWidth / sourceHeight` (falling back to the last frame's size, then 16:9), so a non-16:9 monitor does not letterbox the pen away from the pixels.
+- The rectangle's aspect ratio is always `SurfaceGeometry.defaultAspectRatio` (16:9), in both modes. The video stretches to fill it (`.scaleToFill`) — the Grafikscreen deliberately behaves like the tablet rectangle with a picture stretched into it, instead of letterboxing — so pen and pixels share the rectangle by construction.
 - `DisplayStatus.sourceX/Y/Width/Height` report the captured source region in screen coordinates for diagnostics.
 - In `graphicsDisplay` the iPad draws **no local trail**: the streamed frame is the feedback, and a local stroke would appear as a second, offset line. Switching back to `graphicsTablet` ends any open trail and restores the local one.
 
@@ -125,8 +126,8 @@ Look for these signals when diagnosing graphics-display mode:
 | `grim` missing or failing | `display-check.sh` | `ERROR: neither 'grim' nor 'ffmpeg' is installed` or `Capture: FAILED (...)` with stderr. Run `grim -g "x,y wxh" -t jpeg -q 80 /tmp/test.jpg` manually. |
 | Krita plugin not reachable | `~/.local/state/inkwand/krita-bridge.log` | Missing `listening on 127.0.0.1:24819` after Krita restart; server falls back / reports geometry unavailable. |
 | Bridge geometry request/response mismatch | Krita bridge log / server logs | Bad/unknown action lines in bridge log; malformed JSON errors. Geometry response must be one JSON line with integer `x,y,width,height`. |
-| Choppy stream | server/iPad logs, network | Check the `display frame stats` line for `sent`/`dropped`, then lower `maxWidth`/`framesPerSecond`/`quality` in `DisplayControl`; prefer USB (`iproxy`) over Wi-Fi. Wi-Fi already clamps to 1600x1200 @ 30 fps, USB runs 1920x1440 @ 60 fps. |
-| Stylus offset from the pixels | iPad layout | Video and pen area must come from `SurfaceGeometry.contentRect` with the same aspect ratio. A fixed 16:9 box against a non-16:9 capture shifts the stroke. |
+| Choppy stream | server/iPad logs, network | Check the `display frame stats` line (`sent`, `replaced`, `socketDropped`, achieved fps), then lower `maxWidth`/`framesPerSecond`/`quality` in `DisplayControl`; prefer USB (`iproxy`) over Wi-Fi. Wi-Fi already clamps to 1600x1200 @ 30 fps, USB runs 1920x1440 @ 60 fps. |
+| Stylus offset from the pixels | iPad layout | Video and pen area must both use `SurfaceGeometry.contentRect` at `SurfaceGeometry.defaultAspectRatio` (16:9), with the video stretched to fill. Any divergence between the two rectangles shifts the stroke. |
 | Shadow stroke under the pen | iPad, `graphicsDisplay` | A local trail is still drawn; `PencilSurfaceView` must skip `updateTrail` while `isDisplayMode`. |
 | Mode resets after restart | iPad local state | Persistence key is `inkwand.deviceMode`; missing/failed restore falls back to `graphicsTablet`. |
 | Protocol mismatch | server logs | `protocolVersion` incompatibility (server expects version 3). Old clients that omit `TabletHello.mode` are treated as `graphicsTablet`. |

@@ -268,10 +268,10 @@ The stream is tuned per transport, and the server clamps whatever the iPad reque
 
 | Transport | Frame | FPS | JPEG quality | Parallel captures |
 | --- | --- | --- | --- | --- |
-| USB | up to 1920x1440 | 60 | 0.60 | 3 |
+| USB | up to 1920x1440 | 60 | 0.60 | 4 |
 | Wi-Fi | up to 1600x1200 | 30 | 0.60 | 2 |
 
-Captures run in a pool because one `grim` call waits for a compositor frame (16–33 ms on a 60 Hz output); three in parallel sustain 60 fps. Video frames are the only droppable traffic on the session, so a slow link throws old video away instead of delaying stylus input. Details and measurements: [`docs/graphics-display.md`](docs/graphics-display.md).
+Captures run in a pool because one `grim` call waits for a compositor frame (16–33 ms on a 60 Hz output), and frames are handed off in completion order — the newest finished frame replaces a waiting one and a pacer emits at the target rate — so a slow capture lane cannot stall the feed. Video frames are the only droppable traffic on the session, so a slow link throws old video away instead of delaying stylus input. Details and measurements: [`docs/graphics-display.md`](docs/graphics-display.md).
 
 ### What the computer needs
 
