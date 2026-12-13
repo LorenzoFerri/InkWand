@@ -1,6 +1,6 @@
-# InkWand
+# VectoSlate
 
-Use an iPad with Apple Pencil as a native graphics tablet on Linux and macOS, or as a pen/mouse input device on Windows.
+Use an iPad with Apple Pencil as a native graphics tablet on Linux and macOS, or as a pen/mouse input device on Windows. The iPad app is published as **VectoSlate**; the protocol, packages and server binary keep the `InkWand` name.
 
 **Status:** actively developed fork of [LorenzoFerri/InkWand](https://github.com/LorenzoFerri/InkWand), published as `cage-99/VectoSlate`. This fork keeps the original iPad + desktop-server design and adds Linux-focused build/runtime fixes, a Krita plugin bridge for the iPad control deck, layout-aware pad bindings, pairing hardening, and a Windows server backend.
 
