@@ -24,14 +24,6 @@ final class PencilSurfaceView: UIView, UIPencilInteractionDelegate {
             if isDisplayMode { finishTrail() }
         }
     }
-    /// Aspect ratio of the streamed screen. Pen input and the video must share one
-    /// rectangle, and that rectangle follows the remote screen, not a fixed 16:9.
-    var displayAspectRatio: CGFloat = SurfaceGeometry.defaultAspectRatio {
-        didSet {
-            guard abs(displayAspectRatio - oldValue) > 0.0001 else { return }
-            setNeedsLayout()
-        }
-    }
     private let activeAreaLayer = CAShapeLayer()
     private let dotGridLayer = CAShapeLayer()
     private let trailContainerLayer = CALayer()
@@ -391,21 +383,13 @@ final class PencilSurfaceView: UIView, UIPencilInteractionDelegate {
     private var activeArea: CGRect {
         SurfaceGeometry.contentRect(
             in: bounds,
-            aspectRatio: contentAspectRatio,
+            aspectRatio: SurfaceGeometry.defaultAspectRatio,
             reservesControlDeckSpace: reservesControlDeckSpace,
             controlsPosition: controlsPosition,
             safeAreaInsets: safeAreaInsets
         )
     }
 
-    /// In display mode the pen area follows the remote screen, so it lines up with
-    /// the video pixel for pixel.
-    private var contentAspectRatio: CGFloat {
-        if isDisplayMode, displayAspectRatio > 0 {
-            return displayAspectRatio
-        }
-        return SurfaceGeometry.defaultAspectRatio
-    }
 }
 
 private struct LastPencilContact {

@@ -38,16 +38,4 @@ final class DisplayFeed: ObservableObject {
         frameCount = 0
         framesPerSecond = 0
     }
-
-    /// Aspect ratio of the captured region. Falls back to 16:9 until the server
-    /// reports its screen geometry.
-    var contentAspectRatio: CGFloat {
-        if let status, status.sourceWidth > 0, status.sourceHeight > 0 {
-            return CGFloat(status.sourceWidth / status.sourceHeight)
-        }
-        if let size = image?.size, size.width > 0, size.height > 0 {
-            return size.width / size.height
-        }
-        return SurfaceGeometry.defaultAspectRatio
-    }
 }

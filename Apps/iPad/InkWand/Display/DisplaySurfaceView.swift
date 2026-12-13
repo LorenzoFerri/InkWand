@@ -4,9 +4,11 @@ import UIKit
 
 /// Renders the streamed screen.
 ///
-/// The view is placed on the exact rectangle the pen surface uses, so a stroke
-/// lands under the pen tip. Frames arrive as already-decoded `CGImage`s and are
-/// swapped into a `UIImageView` layer without SwiftUI re-layout.
+/// The view covers the exact rectangle the pen surface uses, and the frame is
+/// stretched into it (`scaleToFill`). The computer's screen is squashed into the
+/// tablet-shaped area on purpose: the pen maps `0...1` across that rectangle and the
+/// server maps it across the captured screen, so stretching keeps a stroke under the
+/// pen tip whatever aspect ratio the computer has.
 struct DisplaySurfaceView: View {
     @ObservedObject var feed: DisplayFeed
 
@@ -49,7 +51,7 @@ private struct DisplayImageRenderView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIImageView {
         let view = UIImageView()
-        view.contentMode = .scaleAspectFit
+        view.contentMode = .scaleToFill
         view.backgroundColor = .black
         view.clipsToBounds = true
         view.layer.actions = [

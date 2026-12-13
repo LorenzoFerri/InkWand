@@ -49,7 +49,6 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     @Published private(set) var lastTiltDegrees: Double = 0
     @Published private(set) var discoveredServers: [ServerAdvertisement] = []
     @Published private(set) var trustedServers: [TrustedPeer] = []
-    @Published private(set) var displayAspectRatio: CGFloat = SurfaceGeometry.defaultAspectRatio
     /// Frames land here, not on the connection: a 60 fps image must not invalidate
     /// the whole scene.
     let displayFeed = DisplayFeed()
@@ -112,7 +111,6 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     private var displayFPSWindowStart = Date()
     private var displayFPSWindowFrames = 0
     private var displayFPSInternal: Double = 0
-    private var displayAspectRatioInternal: CGFloat = SurfaceGeometry.defaultAspectRatio
 
     init(port: UInt16 = 24817) {
         self.port = port
@@ -977,9 +975,6 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             DispatchQueue.main.async {
                 self.displayFeed.apply(status: status)
             }
-            if status.sourceWidth > 0, status.sourceHeight > 0 {
-                publishDisplayAspectRatio(CGFloat(status.sourceWidth / status.sourceHeight))
-            }
 
         default:
             break
@@ -1103,19 +1098,6 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
         }
     }
 
-    /// Publishes the captured region's aspect ratio. Changes at most once per session,
-    /// so it may live on the connection without costing a scene update per frame.
-    private func publishDisplayAspectRatio(_ ratio: CGFloat) {
-        guard ratio > 0, abs(ratio - displayAspectRatioInternal) > 0.0001 else { return }
-        displayAspectRatioInternal = ratio
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            if abs(self.displayAspectRatio - ratio) > 0.0001 {
-                self.displayAspectRatio = ratio
-            }
-        }
-    }
-
     private func handleDisplayFrame(_ frame: DisplayFrame) {
         queue.async {
             guard self.deviceMode == .graphicsDisplay else { return }
@@ -1135,9 +1117,6 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             }
             pendingDisplayFrame = nil
             let jpeg = frame.jpeg
-            let frameAspectRatio = (frame.width > 0 && frame.height > 0)
-                ? CGFloat(frame.width / frame.height)
-                : nil
             displayDecodeQueue.async { [weak self] in
                 guard let self else { return }
                 // Decode here, eagerly: `UIImage(data:)` defers the actual JPEG work
@@ -1157,9 +1136,6 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
                             displayFPSWindowFrames = 0
                         }
                         let count = displayFrameCountInternal
-                        if let frameAspectRatio {
-                            publishDisplayAspectRatio(frameAspectRatio)
-                        }
                         DispatchQueue.main.async { [weak self] in
                             self?.displayFeed.present(image: image, frameCount: count, framesPerSecond: fps)
                         }

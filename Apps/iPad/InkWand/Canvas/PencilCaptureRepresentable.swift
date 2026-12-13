@@ -5,7 +5,6 @@ struct PencilCaptureRepresentable: UIViewRepresentable {
     let controlsPosition: ControlsPosition
     let reservesControlDeckSpace: Bool
     let isDisplayMode: Bool
-    var displayAspectRatio: CGFloat = SurfaceGeometry.defaultAspectRatio
 
     func makeUIView(context: Context) -> PencilSurfaceView {
         let view = PencilSurfaceView()
@@ -13,7 +12,6 @@ struct PencilCaptureRepresentable: UIViewRepresentable {
         view.controlsPosition = controlsPosition
         view.reservesControlDeckSpace = reservesControlDeckSpace
         view.isDisplayMode = isDisplayMode
-        view.displayAspectRatio = displayAspectRatio
         return view
     }
 
@@ -22,6 +20,5 @@ struct PencilCaptureRepresentable: UIViewRepresentable {
         uiView.controlsPosition = controlsPosition
         uiView.reservesControlDeckSpace = reservesControlDeckSpace
         uiView.isDisplayMode = isDisplayMode
-        uiView.displayAspectRatio = displayAspectRatio
     }
 }

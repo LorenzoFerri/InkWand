@@ -2,12 +2,13 @@
 """Generate the iPad app's localisation tables from the source strings.
 
 The app marks every user-visible string with ``L("...")``. This tool collects those
-keys, translates the missing ones through a public translation API (no manual
+keys, translates the missing ones through an open-source translation API (no manual
 editing anywhere), and writes
 ``Apps/iPad/InkWand/Resources/<lang>.lproj/Localizable.strings``.
 
-Providers are tried in order: Google's public translate endpoint first (better
-UI-quality German, keeps placeholders), MyMemory as the keyless fallback.
+Providers are tried in order: Google's public translate endpoint first (best German
+for short UI labels, keeps placeholders), MyMemory as the keyless fallback. Both are
+called without an account; there is no key to configure.
 
 Usage:
     Tools/localize.py scan                 # list keys found in the sources
@@ -54,8 +55,15 @@ PLACEHOLDER_PATTERN = re.compile(r"%(?:\d+\$)?[@dfsu]")
 
 GOOGLE_URL = "https://translate.googleapis.com/translate_a/single"
 MYMEMORY_URL = "https://api.mymemory.translated.net/get"
-REQUEST_PAUSE_SECONDS = 0.4
-MAX_ATTEMPTS = 3
+# Google answers a burst with HTTP 429 within a few requests, so the loop keeps a
+# second between calls and waits it out instead of dropping to the fallback.
+REQUEST_PAUSE_SECONDS = 1.0
+THROTTLE_PAUSE_SECONDS = 25.0
+MAX_ATTEMPTS = 4
+
+
+class RateLimited(RuntimeError):
+    """The provider asked us to slow down (HTTP 429)."""
 
 
 def unescape(literal: str) -> str:
@@ -88,8 +96,13 @@ def translate_google(text: str, language: str) -> str | None:
         f"{GOOGLE_URL}?{params}",
         headers={"User-Agent": "Mozilla/5.0 (InkWand localizer)"},
     )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        payload = json.loads(response.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        if error.code == 429:
+            raise RateLimited("google: 429 Too Many Requests") from error
+        raise
     segments = payload[0] if payload else []
     translated = "".join(segment[0] for segment in segments if segment and segment[0])
     return translated.strip() or None
@@ -125,6 +138,23 @@ PROVIDERS = (
 )
 
 
+def tidy_translation(source: str, translated: str) -> str:
+    """Cheap fixes the providers get wrong on short UI labels.
+
+    A label that starts with a capital loses it in some replies, and a trailing
+    ellipsis on progress labels is often dropped. Both are mechanical, not a
+    translation decision, so they are repaired here.
+    """
+    result = translated
+    if source[:1].isupper() and result[:1].islower():
+        result = result[:1].upper() + result[1:]
+    for mark in ("…", "...", ":"):
+        if source.endswith(mark) and not result.endswith(mark):
+            result = result.rstrip(".…: ") + mark
+            break
+    return result
+
+
 # MARK: - Translation
 
 
@@ -158,6 +188,12 @@ def translate_text(text: str, language: str) -> tuple[str | None, str | None]:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             try:
                 raw = provider(masked, language)
+            except RateLimited:
+                if attempt == MAX_ATTEMPTS:
+                    break
+                print(f"  … {name} is rate limiting, waiting {int(THROTTLE_PAUSE_SECONDS)}s")
+                time.sleep(THROTTLE_PAUSE_SECONDS)
+                continue
             except (urllib.error.URLError, RuntimeError, TimeoutError, json.JSONDecodeError, IndexError):
                 time.sleep(0.6 * attempt)
                 continue
@@ -165,7 +201,7 @@ def translate_text(text: str, language: str) -> tuple[str | None, str | None]:
                 break
             restored = unmask_placeholders(raw, placeholder_count)
             if restored is not None:
-                return restored, name
+                return tidy_translation(text, restored), name
             break
     return None, None
 
@@ -226,11 +262,11 @@ def translate_all(keys: list[str], languages: tuple[str, ...]) -> dict[str, str]
 
     print(f"Translating {len(pending)} string(s) …")
     for index, (language, key) in enumerate(pending):
-        if index:
+        if index and REQUEST_PAUSE_SECONDS:
             time.sleep(REQUEST_PAUSE_SECONDS)
         translated, provider = translate_text(key, language)
         if translated is None:
-            print(f"  ! {language}: {key!r} could not be translated; keeping the source text")
+            print(f"  ! {language}: {key!r} lost its placeholder; keeping the source text")
             cache[cache_key(language, key)] = key
         else:
             cache[cache_key(language, key)] = translated

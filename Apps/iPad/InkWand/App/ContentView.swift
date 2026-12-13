@@ -5,6 +5,8 @@ struct ContentView: View {
     @StateObject private var connection = TabletConnection()
     @State private var showsControls = true
     @State private var controlsPosition: ControlsPosition = .top
+    /// Observed so a language change re-renders every label, not just the picker.
+    @ObservedObject private var language = LanguageStore.shared
 
     private let minimumControlsHeight: CGFloat = 82
     private let drawingOuterPadding: CGFloat = 16
@@ -60,17 +62,18 @@ struct ContentView: View {
     private var drawingSurface: some View {
         GeometryReader { proxy in
             let isDisplayMode = connection.deviceMode == .graphicsDisplay
+            // One rectangle for both modes: the video is stretched into the same
+            // tablet-shaped area the pen reports across, so the stroke stays under the
+            // pen tip no matter what shape the computer's screen has.
             let contentRect = SurfaceGeometry.contentRect(
                 in: CGRect(origin: .zero, size: proxy.size),
-                aspectRatio: isDisplayMode ? connection.displayAspectRatio : SurfaceGeometry.defaultAspectRatio
+                aspectRatio: SurfaceGeometry.defaultAspectRatio
             )
 
             ZStack {
                 Color.black
 
                 if isDisplayMode {
-                    // Same rectangle as the pen area in PencilSurfaceView: the video
-                    // pixels and the pen coordinates have to describe the same box.
                     DisplaySurfaceView(feed: connection.displayFeed)
                         .frame(width: contentRect.width, height: contentRect.height)
                         .position(x: contentRect.midX, y: contentRect.midY)
@@ -80,8 +83,7 @@ struct ContentView: View {
                     connection: connection,
                     controlsPosition: controlsPosition,
                     reservesControlDeckSpace: false,
-                    isDisplayMode: isDisplayMode,
-                    displayAspectRatio: connection.displayAspectRatio
+                    isDisplayMode: isDisplayMode
                 )
             }
             .background(Color.black)

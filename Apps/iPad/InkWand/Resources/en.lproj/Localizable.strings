@@ -25,6 +25,7 @@
 "Graphics tablet" = "Graphics tablet";
 "Hidden" = "Hidden";
 "InkWand Server is showing a request. Accept it on your computer to authorize this iPad." = "InkWand Server is showing a request. Accept it on your computer to authorize this iPad.";
+"Language" = "Language";
 "Looking for InkWand Server..." = "Looking for InkWand Server...";
 "Make sure your iPad and computer are on the same Wi-Fi network, then keep InkWand Server open." = "Make sure your iPad and computer are on the same Wi-Fi network, then keep InkWand Server open.";
 "Manage" = "Manage";
@@ -45,6 +46,7 @@
 "Retry" = "Retry";
 "Selected" = "Selected";
 "Show Controls" = "Show Controls";
+"System" = "System";
 "TILT %@" = "TILT %@";
 "Tablet or screen" = "Tablet or screen";
 "Tap the computer you want to use with this iPad." = "Tap the computer you want to use with this iPad.";

@@ -147,6 +147,7 @@ struct ControlOptionsPanel: View {
     @Binding var deviceMode: DeviceMode
     @Binding var showsControls: Bool
     @Binding var controlsPosition: ControlsPosition
+    @ObservedObject private var language = LanguageStore.shared
     @State private var showsComputerManager = false
 
     var body: some View {
@@ -213,6 +214,20 @@ struct ControlOptionsPanel: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.segmented)
+            }
+
+            ControlOptionsRow(
+                title: L("Language"),
+                subtitle: language.currentName,
+                systemName: "globe"
+            ) {
+                Picker(L("Language"), selection: $language.code) {
+                    ForEach(language.choices) { choice in
+                        Text(choice.name).tag(choice.code)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
             }
         }
         .padding(16)
