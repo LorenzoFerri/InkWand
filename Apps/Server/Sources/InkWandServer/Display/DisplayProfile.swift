@@ -3,9 +3,13 @@ import InkWandCore
 
 /// What the video stream may spend, decided by the transport it runs on.
 ///
-/// USB is a direct tunnel: bandwidth is cheap, so latency wins (more frames, more
-/// pixels, higher quality). Wi-Fi has to share the air with everything else, so the
-/// stream stays smaller and slower, and only a couple of captures run at once.
+/// USB looks like the cheap tunnel, but it runs through iproxy/usbmuxd, which
+/// measured only ~5 MB/s of wire throughput — less than Wi-Fi delivers. At
+/// 1920x1080 q0.60 the writer fell to ~12 fps while the pacer emitted 53/s, so
+/// USB looked choppier than Wi-Fi despite the higher target rate. The USB
+/// profile therefore starts at a frame size the tunnel can carry and lets the
+/// streamer's adaptation (tuned on delivered frames) find the sustainable rate;
+/// Wi-Fi keeps its modest profile and only a couple of captures run at once.
 ///
 /// Both numbers are upper bounds, not targets: the iPad asks for what it wants and
 /// this clamps the wish to what the link can realistically carry.
@@ -29,10 +33,10 @@ struct DisplayProfile: Equatable, Sendable {
         switch transport.uppercased() {
         case "USB":
             return DisplayProfile(
-                maxWidth: 1920,
-                maxHeight: 1440,
-                framesPerSecond: 60,
-                quality: 0.60,
+                maxWidth: 1600,
+                maxHeight: 1200,
+                framesPerSecond: 45,
+                quality: 0.50,
                 captureSlots: 4
             )
         default:

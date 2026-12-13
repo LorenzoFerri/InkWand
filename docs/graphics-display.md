@@ -89,14 +89,14 @@ The capture loop is MJPEG (independent JPEG frames). There is no inter-frame cod
 
 | Transport | Max frame | Target fps | Quality | Concurrent captures |
 | --- | --- | --- | --- | --- |
-| USB | 1920x1440 | 60 | 0.60 | 4 |
+| USB | 1600x1200 | 45 | 0.50 | 4 |
 | Wi-Fi (default) | 1600x1200 | 30 | 0.60 | 2 |
 
 - Capture cost is dominated by the compositor's frame cadence: one `grim` call takes 16–33 ms of wall clock, so a single capture cannot reach 60 fps. Parallel captures sustain the rate (3 in parallel already reached ~60 fps at roughly 0.6 core of CPU; USB runs 4 for headroom).
 - Frames are handed off in **completion order**, not capture-start order: the newest finished frame replaces a still-waiting one, a pacer emits at the target rate, and a freed capture slot is refilled immediately. Sending in start order lost about a quarter of the frames, because a slow capture lane delayed every newer frame behind it.
 - Scaled sizes only cost extra: 1280x720 (factor 0.6667) measured 83 ms per capture against 17–33 ms at 1600x900 (factor 0.8333), because `grim` re-samples off the compositor's frame boundaries. Prefer native or near-native sizes.
 - Frame bytes at 1920x1080: q50 ≈ 230 KB, q60 ≈ 258 KB. At 1600x900: q50 ≈ 108 KB, q60 ≈ 120 KB.
-- A safety net lowers quality by 0.10, then the frame rate by 5 fps, after three consecutive 2-second windows that stay below 60% of the target. It never raises them again within a session.
+- A safety net lowers quality by 0.10, then the frame rate by 5 fps, when the **delivered** rate (frames the socket writer actually wrote) stays below 60% of the target for two consecutive 2-second windows — or immediately when over 15% of emitted frames are dropped in the writer queue. It never raises them again within a session.
 
 Video frames are the only droppable traffic on the session: `TabletClient.enqueueDisplayFrame` keeps just the newest pending frame and writes it from a dedicated writer, so a slow socket discards old video instead of delaying stylus input behind a video backlog.
 
@@ -126,7 +126,7 @@ Look for these signals when diagnosing graphics-display mode:
 | `grim` missing or failing | `display-check.sh` | `ERROR: neither 'grim' nor 'ffmpeg' is installed` or `Capture: FAILED (...)` with stderr. Run `grim -g "x,y wxh" -t jpeg -q 80 /tmp/test.jpg` manually. |
 | Krita plugin not reachable | `~/.local/state/inkwand/krita-bridge.log` | Missing `listening on 127.0.0.1:24819` after Krita restart; server falls back / reports geometry unavailable. |
 | Bridge geometry request/response mismatch | Krita bridge log / server logs | Bad/unknown action lines in bridge log; malformed JSON errors. Geometry response must be one JSON line with integer `x,y,width,height`. |
-| Choppy stream | server/iPad logs, network | Check the `display frame stats` line (`sent`, `replaced`, `socketDropped`, achieved fps), then lower `maxWidth`/`framesPerSecond`/`quality` in `DisplayControl`; prefer USB (`iproxy`) over Wi-Fi. Wi-Fi already clamps to 1600x1200 @ 30 fps, USB runs 1920x1440 @ 60 fps. |
+| Choppy stream | server/iPad logs, network | Check the `display frame stats` line (`sent`, `delivered`, `replaced`, `socketDropped`): if `delivered` lags `sent` far behind, the socket writer is the bottleneck — over USB that is the iproxy/usbmuxd tunnel (~5 MB/s measured), which can make a 60 fps target *choppier* than Wi-Fi's plain 30. The streamer adapts quality, then frame rate, against the delivered rate; the profile values are only the starting point. Wi-Fi clamps to 1600x1200 @ 30 fps q0.60; USB starts at 1600x1200 @ 45 fps q0.50. |
 | Stylus offset from the pixels | iPad layout | Video and pen area must both use `SurfaceGeometry.contentRect` at `SurfaceGeometry.defaultAspectRatio` (16:9), with the video stretched to fill. Any divergence between the two rectangles shifts the stroke. |
 | Shadow stroke under the pen | iPad, `graphicsDisplay` | A local trail is still drawn; `PencilSurfaceView` must skip `updateTrail` while `isDisplayMode`. |
 | Mode resets after restart | iPad local state | Persistence key is `inkwand.deviceMode`; missing/failed restore falls back to `graphicsTablet`. |

@@ -551,6 +551,9 @@ final class TabletSessionCoordinator: @unchecked Sendable {
             },
             socketDrops: { [weak client] in
                 client?.droppedDisplayFrameCount ?? 0
+            },
+            deliveredFrames: { [weak client] in
+                client?.writtenDisplayFrameCount ?? 0
             }
         )
         lock.lock()

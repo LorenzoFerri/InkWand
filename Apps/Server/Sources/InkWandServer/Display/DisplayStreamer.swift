@@ -32,6 +32,11 @@ final class DisplayStreamer: @unchecked Sendable {
     private let regionProvider: () -> DisplayRegion
     /// Frames the socket writer threw away because it was still busy. Diagnostics only.
     private let socketDrops: () -> UInt64
+    /// Frames the socket writer actually wrote. The adaptation tunes against this:
+    /// over the USB tunnel (iproxy) the writer falls far behind the pacer, and
+    /// tuning against the pacer's emit count never notices (measured: 53 emitted/s
+    /// vs ~12 written/s, with the stream staying at 60 fps q0.60).
+    private let deliveredFrames: () -> UInt64
     private let environment: [String: String]
     private let transportProfile: DisplayProfile
     private let regionRefreshInterval: TimeInterval = 5
@@ -56,6 +61,8 @@ final class DisplayStreamer: @unchecked Sendable {
     private var currentProfile: DisplayProfile
     private var tuningWindowStart = Date()
     private var tuningWindowSent: UInt64 = 0
+    private var tuningWindowDelivered: UInt64 = 0
+    private var tuningWindowDrops: UInt64 = 0
     private var tuningBelowCount = 0
 
     private struct PendingDisplayFrame {
@@ -72,13 +79,15 @@ final class DisplayStreamer: @unchecked Sendable {
         regionProvider: @escaping () -> DisplayRegion,
         sendDisplayFrame: @escaping (InkMessage) -> Void,
         sendControl: @escaping (InkMessage) throws -> Void,
-        socketDrops: @escaping () -> UInt64 = { 0 }
+        socketDrops: @escaping () -> UInt64 = { 0 },
+        deliveredFrames: @escaping () -> UInt64 = { 0 }
     ) {
         self.environment = environment
         self.regionProvider = regionProvider
         self.sendDisplayFrame = sendDisplayFrame
         self.sendControl = sendControl
         self.socketDrops = socketDrops
+        self.deliveredFrames = deliveredFrames
         self.transportProfile = DisplayProfile.forTransport(transport)
         self.currentProfile = transportProfile
     }
@@ -113,6 +122,8 @@ final class DisplayStreamer: @unchecked Sendable {
             lastSentAt = .distantPast
             tuningWindowStart = Date()
             tuningWindowSent = framesSent
+            tuningWindowDelivered = deliveredFrames()
+            tuningWindowDrops = socketDrops()
             tuningBelowCount = 0
         }
         let profile = currentProfile
@@ -333,10 +344,21 @@ final class DisplayStreamer: @unchecked Sendable {
             lock.unlock()
             return
         }
+        let deliveredNow = deliveredFrames()
+        let dropsNow = socketDrops()
         let sentInWindow = framesSent - tuningWindowSent
+        let deliveredInWindow = deliveredNow - tuningWindowDelivered
+        let droppedInWindow = dropsNow - tuningWindowDrops
         tuningWindowSent = framesSent
+        tuningWindowDelivered = deliveredNow
+        tuningWindowDrops = dropsNow
         tuningWindowStart = Date()
-        let achievedFPS = Double(sentInWindow) / elapsed
+        // What the iPad actually receives, not what the pacer emitted: over USB
+        // the socket writer is the bottleneck and the pacer cannot see it.
+        let achievedFPS = Double(deliveredInWindow) / elapsed
+        let dropRatio = sentInWindow > 0
+            ? Double(droppedInWindow) / Double(sentInWindow)
+            : 0
         let isRunning = running
         let degradedProfile = currentProfile.degraded()
         if achievedFPS < profile.framesPerSecond * 0.6, isRunning {
@@ -344,7 +366,11 @@ final class DisplayStreamer: @unchecked Sendable {
         } else {
             tuningBelowCount = 0
         }
-        let shouldDegrade = tuningBelowCount >= 3 && degradedProfile != currentProfile
+        // A queue replacing frames wholesale (drop ratio over 15%) is losing
+        // smoothness right now; step down this window, so the stream converges
+        // through the USB tunnel's throughput instead of staying choppy.
+        let shouldDegrade = (tuningBelowCount >= 2 || dropRatio > 0.15)
+            && degradedProfile != currentProfile
         if shouldDegrade {
             currentProfile = degradedProfile
             tuningBelowCount = 0
@@ -418,8 +444,9 @@ final class DisplayStreamer: @unchecked Sendable {
 
         guard isDue else { return }
         let socketDropCount = socketDrops()
+        let deliveredCount = deliveredFrames()
         ServerLog.info(
-            "display frame stats sent=\(sent) replaced=\(replaced) socketDropped=\(socketDropCount) "
+            "display frame stats sent=\(sent) delivered=\(deliveredCount) replaced=\(replaced) socketDropped=\(socketDropCount) "
                 + "q\(String(format: "%.2f", profile.quality)) "
                 + "\(Int(profile.framesPerSecond))fps"
         )

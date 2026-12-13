@@ -204,6 +204,7 @@ final class TabletClient: @unchecked Sendable {
     private var pendingDisplayFrame: Data?
     private var displayFrameWriterActive = false
     private var displayFramesDropped: UInt64 = 0
+    private var displayFramesWritten: UInt64 = 0
 
     /// Queues a video frame and returns immediately.
     ///
@@ -240,6 +241,15 @@ final class TabletClient: @unchecked Sendable {
         return displayFramesDropped
     }
 
+    /// Frames the writer actually got onto the wire. This, not the pacer's emit
+    /// count, is the rate the iPad sees — over the USB tunnel it can be a quarter
+    /// of the emit rate while the pacer happily reports 60.
+    var writtenDisplayFrameCount: UInt64 {
+        displayFrameLock.lock()
+        defer { displayFrameLock.unlock() }
+        return displayFramesWritten
+    }
+
     private func drainDisplayFrames() {
         while true {
             displayFrameLock.lock()
@@ -252,6 +262,9 @@ final class TabletClient: @unchecked Sendable {
             displayFrameLock.unlock()
             do {
                 try writeRaw(data)
+                displayFrameLock.lock()
+                displayFramesWritten &+= 1
+                displayFrameLock.unlock()
             } catch {
                 // The socket is gone; the session teardown handles the rest.
                 displayFrameLock.lock()

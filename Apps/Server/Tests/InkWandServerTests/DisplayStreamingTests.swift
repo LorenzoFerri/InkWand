@@ -94,11 +94,14 @@ final class DisplayStreamingTests: XCTestCase {
         XCTAssertFalse(DisplayStreamer.isEnabled(environment: ["INKWAND_DISPLAY_STREAM": "0"]))
     }
 
-    func testUSBProfileRunsFullScreenAtSixtyFPS() {
+    func testUSBProfileStartsWithinTunnelThroughput() {
+        // iproxy/usbmuxd measured ~5 MB/s, so the USB profile starts at the
+        // 1600-wide size instead of full 1080p; adaptation tunes from there.
         let profile = DisplayProfile.forTransport("USB")
-        XCTAssertEqual(profile.maxWidth, 1920)
-        XCTAssertEqual(profile.maxHeight, 1440)
-        XCTAssertEqual(profile.framesPerSecond, 60)
+        XCTAssertEqual(profile.maxWidth, 1600)
+        XCTAssertEqual(profile.maxHeight, 1200)
+        XCTAssertEqual(profile.framesPerSecond, 45)
+        XCTAssertEqual(profile.quality, 0.50)
         XCTAssertEqual(profile.captureSlots, 4)
     }
 
