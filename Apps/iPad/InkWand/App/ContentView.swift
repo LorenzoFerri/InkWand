@@ -74,8 +74,7 @@ struct ContentView: View {
                 Color.black
 
                 if isDisplayMode {
-                    DisplaySurfaceView(feed: connection.displayFeed)
-                        .frame(width: contentRect.width, height: contentRect.height)
+                    DisplaySurfaceView(feed: connection.displayFeed, size: contentRect.size)
                         .position(x: contentRect.midX, y: contentRect.midY)
                 }
 

@@ -2,15 +2,19 @@ import InkWandCore
 import SwiftUI
 import UIKit
 
-/// Renders the streamed screen.
+/// Renders the streamed screen inside the tablet rectangle.
 ///
-/// The view covers the exact rectangle the pen surface uses, and the frame is
-/// stretched into it (`scaleToFill`). The computer's screen is squashed into the
-/// tablet-shaped area on purpose: the pen maps `0...1` across that rectangle and the
-/// server maps it across the captured screen, so stretching keeps a stroke under the
-/// pen tip whatever aspect ratio the computer has.
+/// The frame is stretched into exactly the rectangle the pen surface uses in
+/// graphics-tablet mode (`size` comes from the same `SurfaceGeometry.contentRect`
+/// call), and the view is sized by it explicitly — never full-bleed. The computer's
+/// screen is squashed into the tablet-shaped area on purpose: the pen maps `0...1`
+/// across that rectangle and the server maps it across the captured screen, so
+/// stretching keeps a stroke under the pen tip whatever aspect ratio the computer
+/// has. The rounded border matches the tablet surface's active-area outline, so
+/// the video sits visibly inside the same tablet-shaped area in both modes.
 struct DisplaySurfaceView: View {
     @ObservedObject var feed: DisplayFeed
+    let size: CGSize
 
     var body: some View {
         ZStack {
@@ -31,9 +35,13 @@ struct DisplaySurfaceView: View {
                 .padding(24)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(width: size.width, height: size.height)
         .background(Color.black)
-        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .stroke(Color.white.opacity(0.18), lineWidth: 1)
+        )
     }
 
     private var placeholderText: String {
