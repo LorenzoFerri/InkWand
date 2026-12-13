@@ -170,13 +170,13 @@ struct HorizontalRelativeInputControl: View {
         HorizontalRelativeInputControl(
             width: 320,
             height: 34,
-            title: "Brush size"
+            title: L("Brush size")
         ) { _ in }
 
         HorizontalRelativeInputControl(
             width: 320,
             height: 34,
-            title: "Opacity"
+            title: L("Opacity level")
         ) { _ in }
     }
     .padding()

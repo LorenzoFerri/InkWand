@@ -6,6 +6,16 @@ enum ControlsPosition: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// Shown in the deck picker; the raw value stays stable for storage.
+    var localizedTitle: String {
+        switch self {
+        case .top:
+            return L("Deck at top")
+        case .bottom:
+            return L("Deck at bottom")
+        }
+    }
+
     var symbolName: String {
         switch self {
         case .top:

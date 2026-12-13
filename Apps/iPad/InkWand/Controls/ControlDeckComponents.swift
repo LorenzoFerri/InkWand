@@ -74,7 +74,7 @@ struct StatusOptionsModule: View {
                     .font(.system(size: 16, weight: .semibold))
                     .frame(height: 18)
 
-                Text("OPTIONS")
+                Text(L("OPTIONS"))
                     .font(.system(size: 7, weight: .bold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.72)
@@ -104,7 +104,7 @@ struct StatusOptionsModule: View {
         .frame(width: ControlDeckMetrics.optionsButtonWidth)
         .frame(minHeight: 64, maxHeight: .infinity)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(stateText), \(transport), options")
+        .accessibilityLabel(String(format: L("%@, %@, options"), stateText, transport))
     }
 }
 
@@ -152,11 +152,11 @@ struct ControlOptionsPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             ControlOptionsRow(
-                title: "Connection",
-                subtitle: "Transport mode",
+                title: L("Connection"),
+                subtitle: L("Transport mode"),
                 systemName: "antenna.radiowaves.left.and.right"
             ) {
-                Picker("Connection", selection: $mode) {
+                Picker(L("Connection"), selection: $mode) {
                     ForEach(TabletConnectionMode.allCases) { mode in
                         Label(mode.rawValue, systemImage: mode.symbolName)
                             .tag(mode)
@@ -167,13 +167,13 @@ struct ControlOptionsPanel: View {
             }
 
             ControlOptionsRow(
-                title: "Modus",
-                subtitle: "Tablet oder Screen",
+                title: L("Mode"),
+                subtitle: L("Tablet or screen"),
                 systemName: "rectangle.on.rectangle"
             ) {
-                Picker("Modus", selection: $deviceMode) {
+                Picker(L("Mode"), selection: $deviceMode) {
                     ForEach(DeviceMode.allCases, id: \.self) { mode in
-                        Label(mode.title, systemImage: deviceModeSymbol(mode))
+                        Label(deviceModeTitle(mode), systemImage: deviceModeSymbol(mode))
                             .tag(mode)
                     }
                 }
@@ -182,32 +182,32 @@ struct ControlOptionsPanel: View {
             }
 
             ControlOptionsRow(
-                title: "Computer",
+                title: L("Computer"),
                 subtitle: selectedComputerSubtitle,
                 systemName: "desktopcomputer"
             ) {
-                Button("Manage") {
+                Button(L("Manage")) {
                     showsComputerManager = true
                 }
             }
 
             ControlOptionsRow(
-                title: "Controls",
-                subtitle: showsControls ? "Visible" : "Hidden",
+                title: L("Controls"),
+                subtitle: showsControls ? L("Visible") : L("Hidden"),
                 systemName: showsControls ? "rectangle.topthird.inset.filled" : "rectangle.topthird.inset"
             ) {
-                Toggle("Show Controls", isOn: $showsControls)
+                Toggle(L("Show Controls"), isOn: $showsControls)
                     .labelsHidden()
             }
 
             ControlOptionsRow(
-                title: "Position",
-                subtitle: "Deck placement",
+                title: L("Position"),
+                subtitle: L("Deck placement"),
                 systemName: "rectangle.3.group"
             ) {
-                Picker("Position", selection: $controlsPosition) {
+                Picker(L("Position"), selection: $controlsPosition) {
                     ForEach(ControlsPosition.allCases) { position in
-                        Label(position.rawValue, systemImage: position.symbolName)
+                        Label(position.localizedTitle, systemImage: position.symbolName)
                             .tag(position)
                     }
                 }
@@ -223,9 +223,18 @@ struct ControlOptionsPanel: View {
 
     private var selectedComputerSubtitle: String {
         guard let selectedServerID = connection.selectedServerID else {
-            return "Not selected"
+            return L("Not selected")
         }
-        return connection.trustedServerName(id: selectedServerID) ?? "Selected"
+        return connection.trustedServerName(id: selectedServerID) ?? L("Selected")
+    }
+
+    private func deviceModeTitle(_ mode: DeviceMode) -> String {
+        switch mode {
+        case .graphicsTablet:
+            return L("Graphics tablet")
+        case .graphicsDisplay:
+            return L("Graphics screen")
+        }
     }
 
     private func deviceModeSymbol(_ mode: DeviceMode) -> String {
@@ -245,9 +254,9 @@ struct ComputerManagerSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Authorized Computers") {
+                Section(L("Authorized Computers")) {
                     if connection.trustedServers.isEmpty {
-                        Text("No computers authorized yet.")
+                        Text(L("No computers authorized yet."))
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(connection.trustedServers) { server in
@@ -256,20 +265,20 @@ struct ComputerManagerSheet: View {
                                     Label(server.name, systemImage: selectedIcon(for: server))
                                     Spacer()
                                     if connection.selectedServerID == server.peerID {
-                                        Text("Selected")
+                                        Text(L("Selected"))
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
                                     }
                                 }
 
                                 HStack {
-                                    Button("Connect") {
+                                    Button(L("Connect")) {
                                         connection.reconnectToTrustedServer(id: server.peerID)
                                         dismiss()
                                     }
                                     .buttonStyle(.borderedProminent)
 
-                                    Button("Forget", role: .destructive) {
+                                    Button(L("Forget"), role: .destructive) {
                                         connection.forgetTrustedServer(id: server.peerID)
                                     }
                                     .buttonStyle(.bordered)
@@ -280,21 +289,21 @@ struct ComputerManagerSheet: View {
                     }
                 }
 
-                Section("Nearby Computers") {
+                Section(L("Nearby Computers")) {
                     if connection.discoveredServers.isEmpty {
-                        Text("No InkWand Server found on this Wi-Fi network.")
+                        Text(L("No InkWand Server found on this Wi-Fi network."))
                             .foregroundStyle(.secondary)
                     } else {
                         ForEach(connection.discoveredServers) { server in
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(server.name)
-                                    Text(connection.isTrusted(server) ? "Already authorized" : "Tap to request access")
+                                    Text(connection.isTrusted(server) ? L("Already authorized") : L("Tap to request access"))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Button(connection.isTrusted(server) ? "Connect" : "Request") {
+                                Button(connection.isTrusted(server) ? L("Connect") : L("Request")) {
                                     connection.connectToServer(server)
                                     dismiss()
                                 }
@@ -305,16 +314,16 @@ struct ComputerManagerSheet: View {
 
                 if !connection.trustedServers.isEmpty {
                     Section {
-                        Button("Forget All Computers", role: .destructive) {
+                        Button(L("Forget All Computers"), role: .destructive) {
                             connection.forgetAllTrustedServers()
                         }
                     }
                 }
             }
-            .navigationTitle("Computers")
+            .navigationTitle(L("Computers"))
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") {
+                    Button(L("Done")) {
                         dismiss()
                     }
                 }
@@ -416,8 +425,8 @@ struct DeckDivider: View {
 #Preview("Options row") {
     VStack(alignment: .leading, spacing: 14) {
         ControlOptionsRow(
-            title: "Connection",
-            subtitle: "Transport mode",
+            title: L("Connection"),
+            subtitle: L("Transport mode"),
             systemName: "antenna.radiowaves.left.and.right"
         ) {
             Picker("Connection", selection: .constant(TabletConnectionMode.auto)) {
@@ -431,8 +440,8 @@ struct DeckDivider: View {
         }
 
         ControlOptionsRow(
-            title: "Controls",
-            subtitle: "Visible",
+            title: L("Controls"),
+            subtitle: L("Visible"),
             systemName: "rectangle.topthird.inset.filled"
         ) {
             Toggle("Show Controls", isOn: .constant(true))

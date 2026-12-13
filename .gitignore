@@ -44,3 +44,6 @@ InkWandServer-Windows-Debug/
 # Python bytecode (Krita plugin)
 __pycache__/
 *.pyc
+
+# Localisation API cache (the committed .lproj tables are the record)
+Tools/.localization-cache.json

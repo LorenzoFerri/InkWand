@@ -4,6 +4,7 @@ import PackageDescription
 
 let package = Package(
     name: "InkWandIPad",
+    defaultLocalization: "en",
     platforms: [
         .iOS("17.0"),
     ],
@@ -23,7 +24,10 @@ let package = Package(
                 .product(name: "InkWandCore", package: "InkWandCore"),
             ],
             path: "InkWand",
-            exclude: ["Info.plist", "Assets.xcassets"]
+            exclude: ["Info.plist", "Assets.xcassets"],
+            resources: [
+                .process("Resources"),
+            ]
         ),
     ]
 )

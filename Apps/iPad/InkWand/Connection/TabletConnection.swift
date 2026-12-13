@@ -1,6 +1,7 @@
 import Combine
 import Darwin
 import Foundation
+import ImageIO
 import InkWandCore
 import Network
 import UIKit
@@ -48,10 +49,10 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     @Published private(set) var lastTiltDegrees: Double = 0
     @Published private(set) var discoveredServers: [ServerAdvertisement] = []
     @Published private(set) var trustedServers: [TrustedPeer] = []
-    @Published private(set) var displayImage: UIImage?
-    @Published private(set) var displayStatus: DisplayStatus?
-    @Published private(set) var displayFrameCount: UInt64 = 0
-    @Published private(set) var displayFPS: Double = 0
+    @Published private(set) var displayAspectRatio: CGFloat = SurfaceGeometry.defaultAspectRatio
+    /// Frames land here, not on the connection: a 60 fps image must not invalidate
+    /// the whole scene.
+    let displayFeed = DisplayFeed()
     @Published var selectedServerID: String? {
         didSet {
             UserDefaults.standard.set(selectedServerID, forKey: Self.selectedServerDefaultsKey)
@@ -110,6 +111,8 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     private var displayFrameCountInternal: UInt64 = 0
     private var displayFPSWindowStart = Date()
     private var displayFPSWindowFrames = 0
+    private var displayFPSInternal: Double = 0
+    private var displayAspectRatioInternal: CGFloat = SurfaceGeometry.defaultAspectRatio
 
     init(port: UInt16 = 24817) {
         self.port = port
@@ -972,7 +975,10 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
 
         case let .displayStatus(status):
             DispatchQueue.main.async {
-                self.displayStatus = status
+                self.displayFeed.apply(status: status)
+            }
+            if status.sourceWidth > 0, status.sourceHeight > 0 {
+                publishDisplayAspectRatio(CGFloat(status.sourceWidth / status.sourceHeight))
             }
 
         default:
@@ -1003,7 +1009,15 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
         )
         sendMessage(.tool(currentTool))
         if deviceMode == .graphicsDisplay {
-            sendMessage(.displayControl(DisplayControl(action: .start)))
+            // Ask for the best the link can carry; the server clamps this to its
+            // per-transport profile (USB runs 1920x1440 @ 60, Wi-Fi 1600x1200 @ 30).
+            sendMessage(.displayControl(DisplayControl(
+                action: .start,
+                maxWidth: 1920,
+                maxHeight: 1440,
+                framesPerSecond: 60,
+                quality: 0.6
+            )))
         } else {
             // Best-effort stop in case a previous session left streaming active.
             sendMessage(.displayControl(.stopControl))
@@ -1082,12 +1096,23 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             self.displayFrameCountInternal = 0
             self.displayFPSWindowStart = Date()
             self.displayFPSWindowFrames = 0
+            self.displayFPSInternal = 0
         }
         DispatchQueue.main.async {
-            self.displayImage = nil
-            self.displayStatus = nil
-            self.displayFrameCount = 0
-            self.displayFPS = 0
+            self.displayFeed.clear()
+        }
+    }
+
+    /// Publishes the captured region's aspect ratio. Changes at most once per session,
+    /// so it may live on the connection without costing a scene update per frame.
+    private func publishDisplayAspectRatio(_ ratio: CGFloat) {
+        guard ratio > 0, abs(ratio - displayAspectRatioInternal) > 0.0001 else { return }
+        displayAspectRatioInternal = ratio
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if abs(self.displayAspectRatio - ratio) > 0.0001 {
+                self.displayAspectRatio = ratio
+            }
         }
     }
 
@@ -1110,37 +1135,48 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             }
             pendingDisplayFrame = nil
             let jpeg = frame.jpeg
-            let sequence = frame.sequence
+            let frameAspectRatio = (frame.width > 0 && frame.height > 0)
+                ? CGFloat(frame.width / frame.height)
+                : nil
             displayDecodeQueue.async { [weak self] in
                 guard let self else { return }
-                let image = UIImage(data: jpeg)
+                // Decode here, eagerly: `UIImage(data:)` defers the actual JPEG work
+                // to the first draw, which put it on the main thread mid-frame.
+                let image = Self.decodeDisplayFrame(jpeg)
                 self.queue.async { [self] in
                     if let image {
                         displayFrameCountInternal &+= 1
                         displayFPSWindowFrames += 1
                         let now = Date()
                         let elapsed = now.timeIntervalSince(displayFPSWindowStart)
-                        var fps = displayFPS
+                        var fps = displayFPSInternal
                         if elapsed >= 1.0 {
                             fps = Double(displayFPSWindowFrames) / elapsed
+                            displayFPSInternal = fps
                             displayFPSWindowStart = now
                             displayFPSWindowFrames = 0
                         }
                         let count = displayFrameCountInternal
+                        if let frameAspectRatio {
+                            publishDisplayAspectRatio(frameAspectRatio)
+                        }
                         DispatchQueue.main.async { [weak self] in
-                            guard let self else { return }
-                            self.displayImage = image
-                            self.displayFrameCount = count
-                            if elapsed >= 1.0 {
-                                self.displayFPS = fps
-                            }
+                            self?.displayFeed.present(image: image, frameCount: count, framesPerSecond: fps)
                         }
                     }
                     // Drop frame if decode failed; keep going.
-                    _ = sequence
                     decodeNextDisplayFrame()
                 }
             }
         }
+    }
+
+    private static func decodeDisplayFrame(_ data: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
+        guard let image = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return UIImage(cgImage: image)
     }
 }

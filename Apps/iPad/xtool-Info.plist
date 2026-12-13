@@ -7,6 +7,11 @@
 	     placeholders here: SwiftPM-driven xtool builds do not expand them. -->
 	<key>CFBundleDisplayName</key>
 	<string>InkWand</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>de</string>
+	</array>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_inkwand._tcp</string>
