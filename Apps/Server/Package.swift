@@ -5,6 +5,7 @@ import PackageDescription
 var dependencies: [Package.Dependency] = [
     .package(name: "InkWandCore", path: "../../Packages/InkWandCore"),
     .package(url: "https://github.com/LorenzoFerri/swift-cross-ui.git", revision: "5555a3473462999dca571008dd466aa29e5dd0a0"),
+    .package(url: "https://github.com/yonaskolb/JSONUtilities.git", exact: "4.2.0"),
 ]
 
 var targetDependencies: [Target.Dependency] = [

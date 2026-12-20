@@ -5,6 +5,11 @@
 #elseif os(Windows)
     import WinUIBackend
 #endif
+#if os(macOS)
+import AppKit
+import ApplicationServices
+@preconcurrency import CoreGraphics
+#endif
 import Foundation
 import InkWandCore
 import SwiftCrossUI
@@ -74,6 +79,25 @@ struct InkWandServerApp: App {
             runtime: Self.runtime,
             autostartEnabled: appState.autostartEnabled
         )
+
+        #if os(macOS)
+        // Diagnostic: `InkWandServer --probe-capture` verifies the screen
+        // capture path once and logs the exact result.
+        if CommandLine.arguments.contains("--probe-capture") {
+            let region = DisplayRegionResolver.resolve()
+            if let scaled = DisplayScaling.fit(region: region, maxWidth: 1600, maxHeight: 1200) {
+                do {
+                    let frame = try DisplayCapture.capture(capture: scaled, quality: 0.5)
+                    ServerLog.info("probe capture OK: \(frame.width)x\(frame.height), \(frame.jpeg.count) bytes")
+                } catch {
+                    ServerLog.error("probe capture failed: \(error)")
+                }
+            } else {
+                ServerLog.error("probe capture failed: invalid region \(region)")
+            }
+            Foundation.exit(0)
+        }
+        #endif
     }
 
     var body: some Scene {

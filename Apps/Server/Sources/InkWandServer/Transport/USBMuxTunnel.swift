@@ -9,46 +9,95 @@ final class USBMuxTunnel {
         self.verbose = verbose
     }
 
+    var isRunning: Bool {
+        process.isRunning
+    }
+
     static func startBestEffort(localPort: UInt16, devicePort: UInt16, verbose: Bool) -> USBMuxTunnel? {
         #if os(Windows)
-        guard let iproxy = commandPath("iproxy.exe") ?? commandPath("iproxy") else {
-            print("iproxy not found; using existing tunnel on 127.0.0.1:\(localPort) if available.")
-            return nil
-        }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: iproxy)
-        process.arguments = ["\(localPort)", "\(devicePort)"]
+        let candidates: [(URL, [String])] = commandCandidates(
+            names: ["iproxy.exe", "iproxy", "inetcat.exe", "inetcat"],
+            localPort: localPort,
+            devicePort: devicePort
+        )
         #else
-        guard Self.commandExists("iproxy") else {
-            print("iproxy not found; using existing tunnel on 127.0.0.1:\(localPort) if available.")
-            return nil
-        }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["iproxy", "\(localPort)", "\(devicePort)"]
+        let candidates: [(URL, [String])] = commandCandidates(
+            names: ["iproxy", "inetcat"],
+            localPort: localPort,
+            devicePort: devicePort
+        )
         #endif
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
 
-        do {
-            try process.run()
-        } catch {
-            print("Could not start iproxy: \(error). Using existing tunnel on 127.0.0.1:\(localPort) if available.")
+        guard !candidates.isEmpty else {
+            print("iproxy not found; using existing tunnel on 127.0.0.1:\(localPort) if available. Install libimobiledevice (macOS: brew install libimobiledevice).")
             return nil
         }
 
-        if verbose {
-            print("started iproxy \(localPort) \(devicePort)")
+        for (index, candidate) in candidates.enumerated() {
+            let process = Process()
+            process.executableURL = candidate.0
+            process.arguments = candidate.1
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+
+            do {
+                try process.run()
+            } catch {
+                if index == candidates.count - 1 {
+                    print("Could not start USB tunnel: \(error). Using existing tunnel on 127.0.0.1:\(localPort) if available.")
+                }
+                continue
+            }
+
+            if verbose {
+                let command = ([candidate.0.path] + candidate.1).joined(separator: " ")
+                print("started usb tunnel: \(command)")
+            }
+
+            Thread.sleep(forTimeInterval: 0.4)
+
+            if process.isRunning {
+                return USBMuxTunnel(process: process, verbose: verbose)
+            }
+
+            let status = process.terminationStatus
+            if index < candidates.count - 1 {
+                if verbose {
+                    print("usb tunnel candidate exited immediately with status \(status); trying alternate iproxy syntax")
+                }
+                continue
+            }
+            print("iproxy exited immediately with status \(status); using existing tunnel on 127.0.0.1:\(localPort) if available.")
         }
 
-        Thread.sleep(forTimeInterval: 0.4)
+        return nil
+    }
 
-        if !process.isRunning {
-            print("iproxy exited immediately with status \(process.terminationStatus); using existing tunnel on 127.0.0.1:\(localPort) if available.")
-            return nil
+    private static func commandCandidates(names: [String], localPort: UInt16, devicePort: UInt16) -> [(URL, [String])] {
+        var result: [(URL, [String])] = []
+        for name in names {
+            guard let path = commandPath(name) else { continue }
+            let url = URL(fileURLWithPath: path)
+            // libusbmuxd 2.x: iproxy LOCAL_PORT:DEVICE_PORT
+            // libusbmuxd 1.x: iproxy LOCAL_PORT DEVICE_PORT
+            // Some installs expose only one of these forms.
+            let argVariants: [[String]]
+            if name.contains("inetcat") {
+                // inetcat syntax differs a lot across versions; keep as a plain last-resort attempt.
+                argVariants = [["\(localPort)", "\(devicePort)"]]
+            } else {
+                argVariants = [
+                    ["\(localPort):\(devicePort)"],
+                    ["\(localPort)", "\(devicePort)"]
+                ]
+            }
+            for args in argVariants {
+                if !result.contains(where: { $0.0 == url && $0.1 == args }) {
+                    result.append((url, args))
+                }
+            }
         }
-
-        return USBMuxTunnel(process: process, verbose: verbose)
+        return result
     }
 
     func stop() {
@@ -77,6 +126,17 @@ final class USBMuxTunnel {
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         #else
+        // GUI apps on macOS have a minimal PATH; probe common install locations too.
+        let commonCandidates = [
+            "/opt/homebrew/bin/\(name)",
+            "/usr/local/bin/\(name)",
+            "/usr/bin/\(name)",
+            "/bin/\(name)"
+        ]
+        for candidate in commonCandidates where FileManager.default.isExecutableFile(atPath: candidate) {
+            return candidate
+        }
+
         let process = Process()
         let output = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")

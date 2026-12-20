@@ -82,6 +82,7 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     private let queue = DispatchQueue(label: "inkwand.tablet.connection", qos: .userInteractive)
     private let trustStore = TabletTrustStore()
     private var usbListener: NWListener?
+    private var usbListenerFailureCount = 0
     private var wifiBrowser: NWBrowser?
     private var udpDiscoverySource: DispatchSourceRead?
     private var udpDiscoveryTimer: DispatchSourceTimer?
@@ -104,6 +105,7 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     private var secureSession: SecureSession?
     private var isPreflightComplete = false
     private var receiveBuffer = Data()
+    private var queuedPadActions: [PadAction] = []
     private var isPersistingSelectedServerWithoutRestart = false
     private var isWiFiConnecting = false
     private var canvasSize: CGSize = .zero
@@ -199,6 +201,11 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
 
     func retrySelectedServer() {
         restartTransports()
+    }
+
+    /// A short, user-facing hint for USB setup failures.
+    var usbSetupHint: String {
+        "On the Mac: install libimobiledevice (brew install libimobiledevice), start InkWand server, then connect cable. Manual tunnel: iproxy \(port + 1):\(port)."
     }
 
     func forgetSelectedServer() {
@@ -307,8 +314,24 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
 
     func sendPadAction(_ action: PadAction) {
         queue.async {
-            guard self.isPreflightComplete else { return }
+            // Pad actions were silently dropped when the app believed it was connected
+            // but the server had not completed the encrypted handshake yet. Queue them
+            // until preflight is done so the buttons work immediately after connecting.
+            guard self.connection != nil else { return }
+            if !self.isPreflightComplete {
+                self.queuedPadActions.append(action)
+                return
+            }
             self.sendMessage(.pad(action))
+        }
+    }
+
+    private func flushQueuedPadActions() {
+        guard isPreflightComplete else { return }
+        let actions = queuedPadActions
+        queuedPadActions.removeAll()
+        for action in actions {
+            sendMessage(.pad(action))
         }
     }
 
@@ -345,9 +368,17 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             self.usbPreferenceDeadline = nil
             self.pendingWiFiServer = nil
             self.activeServer = nil
+            self.queuedPadActions.removeAll()
             self.receiveBuffer.removeAll()
-            self.usbListener?.cancel()
-            self.usbListener = nil
+            // The listener does not need to be recreated when only the connection
+            // changes. Cancelling and immediately rebinding the same port makes
+            // NWListener fail with "address already in use" (shown as
+            // "USB listener failed") until a retry a second later succeeds.
+            let needsUSB = self.mode == .auto || self.mode == .usb
+            if !needsUSB {
+                self.usbListener?.cancel()
+                self.usbListener = nil
+            }
             self.wifiBrowser?.cancel()
             self.wifiBrowser = nil
             self.stopUDPDiscovery()
@@ -358,7 +389,7 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
                 self.armUSBPreference()
             }
 
-            if self.mode == .auto || self.mode == .usb {
+            if needsUSB && self.usbListener == nil {
                 self.startUSBListener()
             }
 
@@ -380,13 +411,20 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
 
                 switch state {
                 case .ready:
+                    self.usbListenerFailureCount = 0
                     if self.connection == nil, self.activeTransport == nil {
-                        self.publishState(.waiting, transport: "None", detail: "")
+                        let detail = self.mode == .usb
+                            ? "USB ready (run iproxy \(self.port) \(self.port) on Mac)"
+                            : "USB ready"
+                        self.publishState(.waiting, transport: "None", detail: detail)
                     }
                     print("InkWand USB waiting on port \(self.port)")
                 case let .failed(error):
                     print("InkWand USB listener failed: \(error); restarting")
-                    self.publishState(.waiting, detail: "USB listener failed")
+                    self.usbListenerFailureCount += 1
+                    if self.usbListenerFailureCount >= 2 {
+                        self.publishState(.waiting, detail: "USB listener failed")
+                    }
                     self.restartUSBListenerSoon()
                 default:
                     break
@@ -678,6 +716,7 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
                     self.requestPairingWithActiveServer()
                 } else {
                     self.isPreflightComplete = true
+                    self.flushQueuedPadActions()
                     self.sendHello()
                     self.publishState(.connected, transport: transport.rawValue, detail: "")
                 }
@@ -716,7 +755,10 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             self.connectionTimeoutWorkItem = nil
             self.isCancellingTimedOutConnection = true
             newConnection.cancel()
-            self.publishState(.searching, transport: "None", detail: "\(transport.rawValue) TCP timeout")
+            let detail = transport == .usb
+                ? "USB TCP timeout (start server and run iproxy \(self.port) \(self.port))"
+                : "\(transport.rawValue) TCP timeout"
+            self.publishState(.searching, transport: "None", detail: detail)
         }
 
         connectionTimeoutWorkItem = item
@@ -745,6 +787,7 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
         pendingAuthHandshake = nil
         pendingPairingHandshake = nil
         secureSession = nil
+        queuedPadActions.removeAll()
         isPreflightComplete = false
         didPublishConnected = false
         isWiFiConnecting = false
@@ -770,9 +813,11 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
     private func publishIdleState() {
         switch mode {
         case .auto:
-            publishState(.searching, transport: "None", detail: "")
+            let detail = usbListener != nil ? "Waiting for USB or Wi-Fi" : ""
+            publishState(.searching, transport: "None", detail: detail)
         case .usb:
-            publishState(.waiting, transport: "None", detail: "")
+            let detail = "USB ready (run iproxy \(port) \(port) on Mac)"
+            publishState(.waiting, transport: "None", detail: detail)
         case .wifi:
             publishState(.searching, transport: "None", detail: "")
         }
@@ -975,6 +1020,7 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
                 }
                 pendingAuthHandshake = nil
                 isPreflightComplete = true
+                flushQueuedPadActions()
                 sendHello()
                 publishState(.connected, detail: "")
             }
@@ -1017,6 +1063,7 @@ final class TabletConnection: ObservableObject, @unchecked Sendable {
             refreshTrustedServers()
             persistSelectedServerWithoutRestart(response.serverID)
             isPreflightComplete = true
+            flushQueuedPadActions()
             sendHello()
             publishState(.connected, detail: "")
 

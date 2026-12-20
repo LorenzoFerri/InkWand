@@ -20,10 +20,11 @@ struct PadButton: View {
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.92))
                 .frame(minWidth: 44, maxWidth: .infinity, minHeight: 64, maxHeight: .infinity)
-                .inkWandGlass(cornerRadius: ControlDeckMetrics.innerRadius, interactive: true)
                 .contentShape(ControlDeckMetrics.buttonShape)
+                .inkWandGlass(cornerRadius: ControlDeckMetrics.innerRadius, interactive: true)
         }
         .buttonStyle(.plain)
+        .contentShape(ControlDeckMetrics.buttonShape)
     }
 }
 
@@ -51,14 +52,15 @@ struct ToolPadButton: View {
             }
             .foregroundStyle(isActive ? .white : .white.opacity(0.72))
             .frame(minWidth: 44, maxWidth: .infinity, minHeight: 64, maxHeight: .infinity)
+            .contentShape(ControlDeckMetrics.buttonShape)
             .inkWandGlass(
                 cornerRadius: ControlDeckMetrics.innerRadius,
                 tint: isActive ? .cyan.opacity(0.42) : nil,
                 interactive: true
             )
-            .contentShape(ControlDeckMetrics.buttonShape)
             .accessibilityLabel(label)
         }
+        .contentShape(ControlDeckMetrics.buttonShape)
     }
 }
 

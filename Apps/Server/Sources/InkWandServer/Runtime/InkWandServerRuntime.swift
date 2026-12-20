@@ -312,6 +312,18 @@ final class InkWandServerRuntime: @unchecked Sendable {
                     continue
                 }
 
+                // If the iproxy child died (common when the device is unplugged/replugged),
+                // restart it so USB can recover without restarting the whole server.
+                if self?.ensureUSBTunnelRunning(localPort: port) == false {
+                    let now = Date()
+                    if now.timeIntervalSince(lastWaitingMessage) >= 5 {
+                        ServerLog.info("USB tunnel is not running on 127.0.0.1:\(port). Install/start libimobiledevice (macOS: brew install libimobiledevice) or keep an iproxy running.")
+                        lastWaitingMessage = now
+                    }
+                    Thread.sleep(forTimeInterval: 1.0)
+                    continue
+                }
+
                 let client = TabletClient(host: "127.0.0.1", port: port, verbose: false)
 
                 do {
@@ -335,6 +347,38 @@ final class InkWandServerRuntime: @unchecked Sendable {
         }
     }
 
+    /// Ensures an iproxy tunnel exists for USB mode. Returns false when USB was requested
+    /// but no tunnel could be started (the connector loop can keep waiting/retrying).
+    private func ensureUSBTunnelRunning(localPort: UInt16) -> Bool {
+        lock.lock()
+        let requested = enableUSB
+        let existing = tunnel
+        let activePort = port
+        let verbose = self.verbose
+        lock.unlock()
+
+        guard requested else { return false }
+        if let existing, existing.isRunning {
+            return true
+        }
+
+        let restarted = USBMuxTunnel.startBestEffort(localPort: localPort, devicePort: activePort, verbose: verbose)
+        lock.lock()
+        if isRunning, enableUSB {
+            if let restarted {
+                tunnel = restarted
+            } else if tunnel?.isRunning != true {
+                tunnel = nil
+            }
+        } else {
+            restarted?.stop()
+        }
+        let ok = tunnel?.isRunning == true
+        lock.unlock()
+        // It's still possible a user has their own iproxy running; allow the connector to try.
+        return ok || restarted == nil
+    }
+
     private var isRuntimeRunning: Bool {
         lock.withLock { isRunning }
     }
@@ -350,6 +394,7 @@ final class InkWandServerRuntime: @unchecked Sendable {
         #elseif os(macOS)
         _ = bindingStore
         MacPrivacyPermissions.requestInputPermissions(verbose: verbose)
+        MacPrivacyPermissions.requestScreenCaptureAccess(verbose: verbose)
         ServerLog.info("Using macOS CoreGraphics tablet-point input backend.")
         let pen = MacTabletEventPenDevice(maxX: mapper.maxX, maxY: mapper.maxY, maxPressure: mapper.maxPressure)
         return InputDeviceSet(

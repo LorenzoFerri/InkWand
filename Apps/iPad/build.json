@@ -3,7 +3,7 @@
     "built": true,
     "configuration": "Debug",
     "destination": "generic/platform=iOS",
-    "durationMs": 3903,
+    "durationMs": 10850,
     "errors": 0,
     "productPath": "/Users/kage/builds/InkWand/Build/Products/Debug-iphoneos/InkWand.app",
     "scheme": "InkWand",

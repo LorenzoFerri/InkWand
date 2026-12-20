@@ -22,7 +22,7 @@ struct ContentView: View {
                     if controlsPosition == .top {
                         controlsContent
                             .frame(height: controlsHeight)
-                            .zIndex(1)
+                            .zIndex(3)
                         drawingSurface
                             .frame(height: drawingHeight)
                             .zIndex(0)
@@ -32,15 +32,18 @@ struct ContentView: View {
                             .zIndex(0)
                         controlsContent
                             .frame(height: controlsHeight)
-                            .zIndex(1)
+                            .zIndex(3)
                     }
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)
             }
 
             if connection.state != .connected {
+                // Only the card itself is interactive; taps beside it (especially on
+                // the control deck/options button) must fall through.
                 GuidedConnectionView(connection: connection)
                     .padding(24)
+                    .zIndex(2)
             }
         }
         .preferredColorScheme(.dark)
@@ -121,6 +124,13 @@ private struct GuidedConnectionView: View {
                 Text(connection.detail)
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.white.opacity(0.72))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            if connection.mode != .wifi && (connection.state == .waiting || connection.state == .failed || connection.state == .searching) {
+                Text(connection.usbSetupHint)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(.white.opacity(0.55))
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
 

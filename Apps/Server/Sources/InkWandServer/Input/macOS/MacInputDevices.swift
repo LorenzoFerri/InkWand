@@ -92,6 +92,13 @@ final class MacTabletEventPenDevice: PenInputDevice {
 
     private func postPointer(_ mappedEvent: MappedPenEvent) {
         let point = screenPoint(for: mappedEvent)
+        // Tablet-subtype down/drag events do not reliably move the visible
+        // cursor on macOS 15. Send an explicit move first so pointer position
+        // and drawing position stay in sync.
+        if let move = CGEvent(mouseEventSource: eventSource, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) {
+            move.setIntegerValueField(.mouseEventSubtype, value: Int64(CGEventMouseSubtype.tabletPoint.rawValue))
+            post(move)
+        }
         if !didLogFirstPointer {
             didLogFirstPointer = true
             ServerLog.info("Posting first macOS tablet pointer cgPost=\(CGPreflightPostEventAccess()) point=(\(Int(point.x)),\(Int(point.y))) touching=\(mappedEvent.isTouching) pressure=\(mappedEvent.pressure)")
@@ -160,7 +167,7 @@ final class MacTabletEventPenDevice: PenInputDevice {
 
     private func post(_ event: CGEvent) {
         eventQueue.async {
-            event.post(tap: .cghidEventTap)
+            event.post(tap: .cgSessionEventTap)
         }
     }
 
@@ -276,7 +283,7 @@ final class MacPadDevice: PadInputDevice {
     private func key(_ code: CGKeyCode, down: Bool, flags: CGEventFlags) {
         guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else { return }
         event.flags = flags
-        event.post(tap: .cghidEventTap)
+        event.post(tap: .cgSessionEventTap)
     }
 }
 

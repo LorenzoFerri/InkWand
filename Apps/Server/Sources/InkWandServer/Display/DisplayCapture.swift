@@ -6,6 +6,8 @@ import Glibc
 import WinSDK
 #else
 import Darwin
+import CoreGraphics
+import ImageIO
 #endif
 
 struct CapturedFrame: Sendable {
@@ -13,6 +15,7 @@ struct CapturedFrame: Sendable {
     var width: Int
     var height: Int
 }
+
 
 enum DisplayCapture {
     /// A capture that has not finished by then is killed: the streamer would rather
@@ -163,6 +166,13 @@ enum DisplayCapture {
     ) throws -> CapturedFrame {
         let qualityPercent = Int((min(1.0, max(0.0, quality)) * 100).rounded())
         #if os(macOS)
+        // Native in-process capture first: no subprocess, no ffmpeg dependency, and
+        // it produces an already scaled/quality-encoded JPEG for the iPad.
+        do {
+            return try coreGraphicsCapture(capture: capture, qualityPercent: qualityPercent)
+        } catch {
+            ServerLog.info("CoreGraphics capture failed: \(error) — trying screencapture fallback")
+        }
         if let screencapture = executablePath("screencapture", environment: environment)
             ?? wellKnownExecutable("/usr/sbin/screencapture") {
             let temp = temporaryCapturePath(fileExtension: "jpg")
@@ -202,6 +212,77 @@ enum DisplayCapture {
         }
         #endif
         throw DisplayStreamerError.noCaptureBackend
+    }
+
+    /// macOS in-process capture via CoreGraphics/ImageIO. `CGDisplayCreateImage`
+    /// is obsoleted in the macOS 15 SDK, but still present at runtime, so it is
+    /// resolved dynamically. This avoids both the subprocess (`screencapture`)
+    /// and ScreenCaptureKit, which fail on this machine with exit 9 / -3812.
+    private static func coreGraphicsCapture(capture: ScaledCapture, qualityPercent: Int) throws -> CapturedFrame {
+        typealias CreateImage = @convention(c) (UInt32) -> Unmanaged<CGImage>?
+        guard let handle = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW),
+              let symbol = dlsym(handle, "CGDisplayCreateImage") else {
+            throw DisplayStreamerError.noCaptureBackend
+        }
+        let createImage = unsafeBitCast(symbol, to: CreateImage.self)
+        guard let fullImage = createImage(CGMainDisplayID())?.takeRetainedValue() else {
+            throw DisplayStreamerError.emptyCapture
+        }
+
+        let bounds = CGDisplayBounds(CGMainDisplayID())
+        let pixelScaleX = CGFloat(fullImage.width) / max(CGFloat(bounds.width), 1)
+        let pixelScaleY = CGFloat(fullImage.height) / max(CGFloat(bounds.height), 1)
+        let localX = CGFloat(capture.region.x - Int(bounds.origin.x))
+        let localYFromTop = CGFloat(capture.region.y - Int(bounds.origin.y))
+        let cropRect = CGRect(
+            x: localX * pixelScaleX,
+            y: localYFromTop * pixelScaleY,
+            width: CGFloat(capture.region.width) * pixelScaleX,
+            height: CGFloat(capture.region.height) * pixelScaleY
+        )
+        // CGImage coordinates are bottom-left based; flip the top-left crop.
+        let flippedRect = CGRect(
+            x: cropRect.origin.x,
+            y: CGFloat(fullImage.height) - cropRect.maxY,
+            width: cropRect.width,
+            height: cropRect.height
+        )
+        guard let cropped = fullImage.cropping(to: flippedRect) else {
+            throw DisplayStreamerError.invalidRegion
+        }
+
+        let width = max(1, capture.width)
+        let height = max(1, capture.height)
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue
+        ) else {
+            throw DisplayStreamerError.emptyCapture
+        }
+        context.interpolationQuality = .medium
+        context.draw(cropped, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let scaled = context.makeImage() else {
+            throw DisplayStreamerError.emptyCapture
+        }
+
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            data as CFMutableData, "public.jpeg" as CFString, 1, nil
+        ) else {
+            throw DisplayStreamerError.emptyCapture
+        }
+        let q = min(1.0, max(0.0, Double(qualityPercent) / 100.0))
+        let properties: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: q]
+        CGImageDestinationAddImage(destination, scaled, properties as CFDictionary)
+        guard CGImageDestinationFinalize(destination), data.length > 0 else {
+            throw DisplayStreamerError.emptyCapture
+        }
+        return CapturedFrame(jpeg: data as Data, width: width, height: height)
     }
 
     private static func temporaryCapturePath(fileExtension: String) -> URL {
@@ -423,7 +504,7 @@ enum DisplayStreamerError: Error, CustomStringConvertible {
     var description: String {
         switch self {
         case .noCaptureBackend:
-            return "kein Capture-Backend (grim/ffmpeg/screencapture fehlt)"
+            return "kein Capture-Backend (CoreGraphics/grim/ffmpeg/screencapture fehlt)"
         case .emptyCapture:
             return "Capture lieferte keine Daten"
         case let .captureFailed(command, detail):

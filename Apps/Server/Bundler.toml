@@ -14,5 +14,6 @@ LSApplicationCategoryType = "public.app-category.utilities"
 LSMinimumSystemVersion = "15.0"
 NSHumanReadableCopyright = "Copyright © 2026 InkWand"
 NSInputMonitoringUsageDescription = "InkWand posts tablet input events so your iPad can act as a pressure-sensitive drawing tablet."
+NSScreenCaptureUsageDescription = "InkWand mirrors this Mac's screen to your iPad when graphics-screen mode is active."
 NSLocalNetworkUsageDescription = "InkWand uses the local network so iPads can discover and connect to this Mac."
 NSBonjourServices = ["_inkwand._tcp"]
