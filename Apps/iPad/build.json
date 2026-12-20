@@ -1,0 +1,14 @@
+{
+  "data": {
+    "built": true,
+    "configuration": "Debug",
+    "destination": "generic/platform=iOS",
+    "durationMs": 3903,
+    "errors": 0,
+    "productPath": "/Users/kage/builds/InkWand/Build/Products/Debug-iphoneos/InkWand.app",
+    "scheme": "InkWand",
+    "warnings": 0
+  },
+  "ok": true,
+  "schema": 1
+}

@@ -21,7 +21,10 @@
 		10000000000000000000010C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 10000000000000000000020C /* Assets.xcassets */; };
 		10000000000000000000010D /* InkWandCore in Frameworks */ = {isa = PBXBuildFile; productRef = 100000000000000000000901 /* InkWandCore */; };
 		10000000000000000000010E /* GlassCompat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 10000000000000000000020E /* GlassCompat.swift */; };
-		A3DB5126300085B500CC7F3A /* Icon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A3DB5125300085B500CC7F3A /* Icon.icon */; };
+		109DF21C30D82D7F00399513 /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 109DF21B30D82D7F00399513 /* Localization.swift */; };
+		109DF22030D82DAD00399513 /* DisplayFeed.swift in Sources */ = {isa = PBXBuildFile; fileRef = 109DF21D30D82DAD00399513 /* DisplayFeed.swift */; };
+		109DF22130D82DAD00399513 /* DisplaySurfaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 109DF21E30D82DAD00399513 /* DisplaySurfaceView.swift */; };
+		109DF22330D82E6B00399513 /* SurfaceGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 109DF22230D82E6B00399513 /* SurfaceGeometry.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -40,7 +43,10 @@
 		10000000000000000000020C /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		10000000000000000000020D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		10000000000000000000020E /* GlassCompat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlassCompat.swift; sourceTree = "<group>"; };
-		A3DB5125300085B500CC7F3A /* Icon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = Icon.icon; path = /Users/lorenzoferri/Projects/InkWand/Assets/Icon.icon; sourceTree = "<absolute>"; };
+		109DF21B30D82D7F00399513 /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Localization.swift; sourceTree = "<group>"; };
+		109DF21D30D82DAD00399513 /* DisplayFeed.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayFeed.swift; sourceTree = "<group>"; };
+		109DF21E30D82DAD00399513 /* DisplaySurfaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplaySurfaceView.swift; sourceTree = "<group>"; };
+		109DF22230D82E6B00399513 /* SurfaceGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SurfaceGeometry.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -60,6 +66,9 @@
 			children = (
 				100000000000000000000402 /* InkWand */,
 				100000000000000000000403 /* Products */,
+				109DF21B30D82D7F00399513 /* Localization.swift */,
+				109DF21F30D82DAD00399513 /* Display */,
+				109DF22230D82E6B00399513 /* SurfaceGeometry.swift */,
 			);
 			sourceTree = "<group>";
 		};
@@ -68,13 +77,20 @@
 			children = (
 				10000000000000000000020D /* Info.plist */,
 				10000000000000000000020C /* Assets.xcassets */,
-				A3DB5125300085B500CC7F3A /* Icon.icon */,
 				100000000000000000000404 /* App */,
 				100000000000000000000405 /* Canvas */,
 				100000000000000000000406 /* Controls */,
 				100000000000000000000407 /* Connection */,
 			);
 			path = InkWand;
+			sourceTree = "<group>";
+		};
+		100000000000000000000403 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				100000000000000000000001 /* InkWand.app */,
+			);
+			name = Products;
 			sourceTree = "<group>";
 		};
 		100000000000000000000404 /* App */ = {
@@ -117,12 +133,13 @@
 			path = Connection;
 			sourceTree = "<group>";
 		};
-		100000000000000000000403 /* Products */ = {
+		109DF21F30D82DAD00399513 /* Display */ = {
 			isa = PBXGroup;
 			children = (
-				100000000000000000000001 /* InkWand.app */,
+				109DF21D30D82DAD00399513 /* DisplayFeed.swift */,
+				109DF21E30D82DAD00399513 /* DisplaySurfaceView.swift */,
 			);
-			name = Products;
+			path = Display;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -191,7 +208,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				10000000000000000000010C /* Assets.xcassets in Resources */,
-				A3DB5126300085B500CC7F3A /* Icon.icon in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -207,6 +223,10 @@
 				100000000000000000000104 /* ControlDeckItem.swift in Sources */,
 				100000000000000000000105 /* ControlDeckView.swift in Sources */,
 				100000000000000000000106 /* ControlsPosition.swift in Sources */,
+				109DF22330D82E6B00399513 /* SurfaceGeometry.swift in Sources */,
+				109DF22030D82DAD00399513 /* DisplayFeed.swift in Sources */,
+				109DF22130D82DAD00399513 /* DisplaySurfaceView.swift in Sources */,
+				109DF21C30D82D7F00399513 /* Localization.swift in Sources */,
 				10000000000000000000010E /* GlassCompat.swift in Sources */,
 				100000000000000000000107 /* HorizontalRelativeInputControl.swift in Sources */,
 				100000000000000000000101 /* InkWandApp.swift in Sources */,
@@ -341,11 +361,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Icon;
+				"ASSETCATALOG_COMPILER_APPICON_NAME[sdk=iphoneos*]" = Icon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "";
-				DEVELOPMENT_TEAM = FF3FABQ543;
+				DEVELOPMENT_TEAM = ZQK9J7B2AT;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = InkWand/Info.plist;
@@ -355,7 +376,7 @@
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = app.inkwand.InkWand;
+				PRODUCT_BUNDLE_IDENTIFIER = app.vectoslate.InkWand;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
@@ -370,11 +391,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Icon;
+				"ASSETCATALOG_COMPILER_APPICON_NAME[sdk=iphoneos*]" = Icon;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_ASSET_PATHS = "";
-				DEVELOPMENT_TEAM = FF3FABQ543;
+				DEVELOPMENT_TEAM = ZQK9J7B2AT;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = InkWand/Info.plist;
@@ -384,7 +406,7 @@
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = app.inkwand.InkWand;
+				PRODUCT_BUNDLE_IDENTIFIER = app.vectoslate.InkWand;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
