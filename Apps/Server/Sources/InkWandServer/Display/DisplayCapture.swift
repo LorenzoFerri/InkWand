@@ -214,6 +214,7 @@ enum DisplayCapture {
         throw DisplayStreamerError.noCaptureBackend
     }
 
+    #if os(macOS)
     /// macOS in-process capture via CoreGraphics/ImageIO. `CGDisplayCreateImage`
     /// is obsoleted in the macOS 15 SDK, but still present at runtime, so it is
     /// resolved dynamically. This avoids both the subprocess (`screencapture`)
@@ -284,6 +285,7 @@ enum DisplayCapture {
         }
         return CapturedFrame(jpeg: data as Data, width: width, height: height)
     }
+    #endif
 
     private static func temporaryCapturePath(fileExtension: String) -> URL {
         FileManager.default.temporaryDirectory
